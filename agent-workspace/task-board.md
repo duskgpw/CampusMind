@@ -41,7 +41,7 @@
 | S3-04 模块自测 | 测试 E2 | ✅ | 语法 102 文件 0 错误 |
 | module-01 独立审查（初审+复测） | Antigravity | ✅ | `retest-report.md` 通过（23 passed / tsc 0 / vite build 0 / 浏览器 6 步全过；NEW-P2-01 Toast 转入阶段 4 修复） |
 
-## 阶段 4：校园业务模块（module-02，开发完成待独立审查）
+## 阶段 4：校园业务模块（module-02，独立复测通过，待负责人验收）
 
 | 任务 | 负责人 | 状态 | 说明 |
 |---|---|---|---|
@@ -49,5 +49,5 @@
 | S4-02 tickets（CM-BIZ-002） | 后端 I2 | ✅ | process/assign 审计 flush；RBAC/状态机核验全过 |
 | S4-03 前端（CM-BIZ-003/004） | 前端 D4 | ✅ | NEW-P2-01 Toast 修复；页面契约核验 + tsc 0 |
 | S4-04 纯净 Commit 实跑 | 测试部署 E3 | ✅ | 31f36b0：阶段4 12 passed；全量 54+1（1 项属阶段5）；tsc/build 0 |
-| module-02 独立审查（初审→修复→复跑） | Antigravity / 主控 | 🔄 | 初审有条件通过（4×P1+4×P2）；修复 Commit **be2f512** 纯净复跑 18 passed；`fix-record.md` 已出，待 Antigravity 复测 |
+| module-02 独立审查（初审→修复→复测） | Antigravity / 主控 | ✅ | 复测 **通过**（`retest-report.md`：10 项全部已修复，四层验证，建议验收 be2f512）；`f4c0297` 额外修正 P2-04 台账 + P1-01 分页回归（专项 21 passed） |
 | P1 弹性（CM-EXT-001） | — | ⬜（不阻塞） | 教师申请审核/用量看板/教学模板 |

@@ -25,7 +25,7 @@
 | EV-0019 | 2026-12-04 | GIT | `evidence/06-git-history/20261204_v0.1_git-log.md`（5 commit + tag v0.1） | CM-INIT-001 | 主控 Agent | 已归档 |
 | EV-0020 | 2026-12-04 | PROMPT | `evidence/03-agent-prompts/S3-阶段3任务说明.md` | S3-01~04 | 主控 Agent | 已归档 |
 | EV-0021 | 2026-12-04 | TEST | `evidence/08-testing-reports/阶段3_模块自测报告.md` | S3-04 | 测试部署 Agent | 已归档（含未验证清单） |
-| EV-0022 | 2026-12-04 | CODEAUDIT | `docs/quality-audit/module-01/development-summary.md` | module-01 | 主控 Agent | 待 Antigravity 审查 |
+| EV-0022 | 2026-12-04 | CODEAUDIT | `docs/quality-audit/module-01/development-summary.md` | module-01 | 主控 Agent | 已审查（复测通过，见 EV-0028） |
 | EV-0023 | 2026-12-04 | GIT | 提交 487f2de（后端 14 文件）+ fdbd5a4（前端 6 文件） | 阶段3 | 主控 Agent | 已归档 |
 | EV-0024 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/initial-audit-report.md` + `docs/quality-audit/stage-02/initial-audit-report.md`（Antigravity 初审：不通过，P0×3/P1×6/P2×4） | module-01 / 阶段2 | 项目负责人侧 Antigravity | 已归档 |
 | EV-0025 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/fix-record.md`（P0-P2 收口修复记录） | module-01 | 主控 Agent | 已归档 |
@@ -39,5 +39,8 @@
 | EV-0033 | 2026-12-05 | REQ | `01 项目需求与PRD/06_阶段5开发计划_DiffFirst.md`（阶段5计划草案，Commit ed0a0e8） | 阶段5 计划 | 主控 Agent | 待技术战略顾问审查 |
 | EV-0034 | 2026-12-05 | GIT | Commit `be2f512`（module-02 审查修复：14 文件，零混入 knowledge/service.py） | 阶段4 修复 | 主控 Agent | 已归档（v0.3.1） |
 | EV-0035 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4修复_复跑报告.md`（基于纯净 be2f512：两文件 18 passed / 全量 60+1 / tsc 0 / build 0） | R4-03 | 测试部署 Agent | 已归档 |
-| EV-0036 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/initial-audit-report.md` + `fix-record.md` + `screenshots/`（初审有条件通过 4×P1+4×P2+2×P3；修复记录已出，待复测） | module-02 | Antigravity / 主控 Agent | 修复完成，待 Antigravity 复测 |
+| EV-0036 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/initial-audit-report.md` + `fix-record.md` + `screenshots/`（初审有条件通过 4×P1+4×P2+2×P3；修复记录已出） | module-02 | Antigravity / 主控 Agent | 已归档（复测已通过，见 EV-0040） |
 | EV-0037 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S4R-module02修复任务说明.md` | R4-01~03 | 主控 Agent | 已归档 |
+| EV-0038 | 2026-12-05 | GIT | Commit `f4c0297`（独立修复：M02-P2-04 `life_service` 台账对齐修正 + M02-P1-01 列表分页回归，恰 4 文件，零混入 knowledge/service.py） | R4-04 | 主控 Agent | 已归档（v0.3.2） |
+| EV-0039 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_P1-01分页回归_purecommit报告.md`（基于纯净 f4c0297：专项 21 passed / 全量 63+1 预期） | R4-04 | 测试部署 Agent | 已归档 |
+| EV-0040 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/retest-report.md` + `screenshots/`（Antigravity 第二轮复测：**通过**，10 项全部已修复，建议验收 be2f512） | module-02 / 阶段4 | 项目负责人侧 Antigravity | 已归档（待负责人验收） |
