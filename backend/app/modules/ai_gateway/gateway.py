@@ -31,18 +31,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AiProviderUnavailableError
 from app.core.config import settings
+from app.core.net_guard import UnsafeUrlError, async_assert_safe_base_url
 from app.core.security import decrypt_api_key
 from app.models import AiModelConfig, AiUsageLog
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
-# 契约（R7）：主模型"首包"超时上限
+# 契约（R7）：主模型"首个非空正文 delta"超时上限
 FIRST_PACKET_TIMEOUT_SECONDS = 8.0
+# 契约（R7）：单次请求（PRIMARY + BACKUP 重试共享）的总预算，切换不重置计时
+TOTAL_BUDGET_SECONDS = 30.0
 # 每次调用最多尝试 PRIMARY + BACKUP 各一次
 _MAX_ATTEMPTS = 2
 
 
 class _StreamInterruptedError(Exception):
     """内部标记：流式响应已开始后中断/卡死，不可自动重试。"""
+
+
+class _FirstPacketTimeout(Exception):
+    """内部标记：尚未吐出任何正文即超时/无正文，允许切 BACKUP。"""
 
 
 @dataclass
@@ -95,11 +102,19 @@ class LLMGateway:
         if not configs:
             raise AiProviderUnavailableError("当前租户尚未配置可用的 AI 模型，请联系管理员")
         log_type = usage_type or model_type
+        # 主备共享同一总预算，切换不重置计时
+        deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
         for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
             is_fallback = attempt > 0
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             start = time.perf_counter()
             try:
-                content, usage = await self._request_chat(config, messages, temperature, max_tokens)
+                content, usage = await asyncio.wait_for(
+                    self._request_chat(config, messages, temperature, max_tokens),
+                    timeout=remaining,
+                )
             except Exception as exc:
                 await self._log_usage(
                     config=config,
@@ -204,19 +219,48 @@ class LLMGateway:
         configs = await self._load_configs(model_type)
         if not configs:
             raise AiProviderUnavailableError("当前租户尚未配置可用的 AI 模型，请联系管理员")
+        # 主备共享同一总预算：切换不重置计时（默认 30s）
+        deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
+        last_error: Exception | None = None
         for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
             is_fallback = attempt > 0
             start = time.perf_counter()
             chunks: list[str] = []
             upstream_usage: dict | None = None
             yielded_any = False
+            aiter = self._iter_stream_deltas(
+                config, messages, temperature, max_tokens
+            ).__aiter__()
             try:
-                aiter = self._iter_stream_deltas(config, messages, temperature, max_tokens)
-                chunk_timeout = self._upstream_read_timeout(config)
+                # 首包阶段：以"首个非空正文 delta"为达标标志（响应头不算）
                 while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise _FirstPacketTimeout("total budget exhausted before first packet")
                     try:
                         delta, usage = await asyncio.wait_for(
-                            aiter.__anext__(), timeout=chunk_timeout
+                            aiter.__anext__(),
+                            timeout=min(FIRST_PACKET_TIMEOUT_SECONDS, remaining),
+                        )
+                    except StopAsyncIteration:
+                        raise _FirstPacketTimeout("stream ended before first content") from None
+                    except TimeoutError as exc:
+                        raise _FirstPacketTimeout("first packet timeout") from exc
+                    if usage:
+                        upstream_usage = usage
+                    if delta:
+                        chunks.append(delta)
+                        yielded_any = True
+                        yield StreamChunk(delta=delta)
+                        break
+                # 后续阶段：受共享总预算约束；已吐正文时不再允许切换
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise _StreamInterruptedError("total budget exhausted mid-stream")
+                    try:
+                        delta, usage = await asyncio.wait_for(
+                            aiter.__anext__(), timeout=remaining
                         )
                     except StopAsyncIteration:
                         break
@@ -229,19 +273,31 @@ class LLMGateway:
                         yielded_any = True
                         yield StreamChunk(delta=delta)
             except Exception as exc:
-                # 已吐出正文后任何异常都视同流中断；未吐正文才允许切 BACKUP
-                interrupted = isinstance(exc, _StreamInterruptedError) or yielded_any
+                await self._close_stream(aiter)
+                if yielded_any:
+                    # 已向调用方吐出正文：只能报错（SSE error 帧），绝不切换备用
+                    await self._log_usage(
+                        config=config,
+                        usage_type=usage_type,
+                        status="FAILED",
+                        is_fallback=is_fallback,
+                        error_code="STREAM_BROKEN",
+                        error_detail=self._safe_detail(exc),
+                        latency_ms=self._elapsed_ms(start),
+                    )
+                    raise AiProviderUnavailableError("AI 流式响应中断，请重新发送消息") from exc
+                # 尚未吐出正文：首包失败/超时，写 FAILED 流水后允许切 BACKUP 重试一次
+                timed_out = isinstance(exc, _FirstPacketTimeout)
                 await self._log_usage(
                     config=config,
                     usage_type=usage_type,
                     status="FAILED",
                     is_fallback=is_fallback,
-                    error_code="STREAM_BROKEN" if interrupted else self._classify_error(exc),
+                    error_code="FIRST_PACKET_TIMEOUT" if timed_out else self._classify_error(exc),
                     error_detail=self._safe_detail(exc),
                     latency_ms=self._elapsed_ms(start),
                 )
-                if interrupted:
-                    raise AiProviderUnavailableError("AI 流式响应中断，请重新发送消息") from exc
+                last_error = exc
                 continue
             content = "".join(chunks)
             prompt_tokens, completion_tokens = self._tokens_from(upstream_usage, messages, content)
@@ -278,14 +334,21 @@ class LLMGateway:
         max_tokens: int | None,
     ) -> AsyncIterator[tuple[str, dict | None]]:
         url = config.base_url.rstrip("/") + "/chat/completions"
+        # 连接前再次断言最终 URL 与解析主机（第二道防线）
+        await async_assert_safe_base_url(url)
         payload = self._chat_payload(config, messages, temperature, max_tokens, stream=True)
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             request = client.build_request(
                 "POST",
                 url,
                 json=payload,
                 headers=self._headers(config),
-                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+                timeout=httpx.Timeout(
+                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                    read=TOTAL_BUDGET_SECONDS,
+                    write=FIRST_PACKET_TIMEOUT_SECONDS,
+                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
+                ),
             )
             response = await client.send(request, stream=True)
             try:
@@ -322,14 +385,21 @@ class LLMGateway:
         max_tokens: int | None,
     ) -> tuple[str, dict | None]:
         url = config.base_url.rstrip("/") + "/chat/completions"
+        # 连接前再次断言最终 URL 与解析主机（第二道防线）
+        await async_assert_safe_base_url(url)
         payload = self._chat_payload(config, messages, temperature, max_tokens, stream=False)
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             request = client.build_request(
                 "POST",
                 url,
                 json=payload,
                 headers=self._headers(config),
-                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+                timeout=httpx.Timeout(
+                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                    read=self._upstream_read_timeout(config),
+                    write=FIRST_PACKET_TIMEOUT_SECONDS,
+                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
+                ),
             )
             response = await client.send(request, stream=True)
             try:
@@ -351,19 +421,26 @@ class LLMGateway:
         self, config: AiModelConfig, batch: list[str]
     ) -> tuple[list[list[float]], int]:
         url = config.base_url.rstrip("/") + "/embeddings"
+        # 连接前再次断言最终 URL 与解析主机（第二道防线）
+        await async_assert_safe_base_url(url)
         payload = {
             "model": config.model_name,
             "input": batch,
             "dimensions": settings.EMBEDDING_DIM,
             "encoding_format": "float",
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             request = client.build_request(
                 "POST",
                 url,
                 json=payload,
                 headers=self._headers(config),
-                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+                timeout=httpx.Timeout(
+                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                    read=self._upstream_read_timeout(config),
+                    write=FIRST_PACKET_TIMEOUT_SECONDS,
+                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
+                ),
             )
             response = await client.send(request, stream=True)
             try:
@@ -380,6 +457,16 @@ class LLMGateway:
         return vectors, int(usage.get("prompt_tokens") or 0)
 
     # ---------- 公共辅助 ----------
+
+    @staticmethod
+    async def _close_stream(aiter) -> None:
+        close = getattr(aiter, "aclose", None)
+        if close is None:
+            return
+        try:
+            await close()
+        except Exception:
+            pass
 
     def _headers(self, config: AiModelConfig) -> dict[str, str]:
         return {
@@ -486,8 +573,12 @@ class LLMGateway:
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:
+        if isinstance(exc, _FirstPacketTimeout):
+            return "FIRST_PACKET_TIMEOUT"
         if isinstance(exc, _StreamInterruptedError):
             return "STREAM_BROKEN"
+        if isinstance(exc, UnsafeUrlError):
+            return "UNSAFE_OUTBOUND_URL"
         if isinstance(exc, json.JSONDecodeError):
             return "UPSTREAM_ERROR"
         if isinstance(exc, httpx.HTTPStatusError):

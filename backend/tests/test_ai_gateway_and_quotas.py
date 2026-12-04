@@ -1,4 +1,11 @@
-"""AI 网关与配额测试（R11）：主备容灾与双流水、配额拦截与豁免、密钥脱敏、embeddings 分批。"""
+"""AI 网关与配额测试（R11）：主备容灾与双流水、配额拦截与豁免、密钥脱敏、embeddings 分批。
+
+S5-A 增补：SSRF 四路径连接前防护（回环/私网/链路本地/元数据/容器主机拒绝）与流式状态机修正
+（首个非空正文 8s 首包、30s 共享总预算、已出正文后不再切备用）。
+"""
+
+import asyncio
+import time
 
 import pytest
 from sqlalchemy import select
@@ -8,10 +15,13 @@ from app.common.exceptions import (
     QuotaExceededError,
     RateLimitedError,
 )
+from app.core.net_guard import UnsafeUrlError, validate_base_url_literal
 from app.core.redis import get_redis
 from app.core.security import encrypt_api_key, mask_api_key
 from app.models import AiModelConfig, AiUsageLog, Tenant
+from app.modules.ai_gateway import gateway as gateway_module
 from app.modules.ai_gateway.gateway import LLMGateway
+from app.modules.ai_gateway.service import AiModelConfigService
 from app.modules.quotas.service import QuotaService
 from tests.conftest import (
     admin_headers,
@@ -21,6 +31,17 @@ from tests.conftest import (
 )
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def loopback_egress_allowed(monkeypatch):
+    """仅测试用：放行 127.0.0.1 mock 上游（生产忽略该变量，回环/私网仍被阻断）。"""
+    monkeypatch.setenv("NET_GUARD_ALLOW_HOSTS", "127.0.0.1")
+    from app.core.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "ENV", "dev", raising=False)
+    yield
+
 
 
 async def _get_tenant_id(db_session) -> str:
@@ -52,7 +73,7 @@ async def _insert_model(db_session, tenant_id, *, role, model_type, base_url, mo
 # ---------- 主备容灾（真实 httpx 请求打到 uvicorn mock server） ----------
 
 
-async def test_primary_503_failover_to_backup(db_session, llm_http_mock):
+async def test_primary_503_failover_to_backup(db_session, llm_http_mock, loopback_egress_allowed):
     tenant_id = await _get_tenant_id(db_session)
     user = await insert_user(db_session, email="failover@test.edu", role="STUDENT")
     await _insert_model(
@@ -89,7 +110,7 @@ async def test_missing_model_config_raises_provider_unavailable(db_session):
         )
 
 
-async def test_embeddings_batched_by_env_limit(db_session, llm_http_mock):
+async def test_embeddings_batched_by_env_limit(db_session, llm_http_mock, loopback_egress_allowed):
     tenant_id = await _get_tenant_id(db_session)
     await _insert_model(
         db_session, tenant_id, role="PRIMARY", model_type="EMBEDDING",
@@ -197,3 +218,200 @@ async def test_admin_models_never_expose_plain_key(client, db_session):
     assert listed.status_code == 200
     assert "sk-plain-secret-987654" not in listed.text
     assert "****" in listed.text
+
+# ---------- SSRF 统一出站防护（S5-A） ----------
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "ftp://example.com/v1",  # 非 http/https 协议
+        "http://127.0.0.1/v1",  # 回环
+        "http://10.0.0.5/v1",  # 私网
+        "http://169.254.169.254/latest/meta-data",  # 链路本地 / 元数据 IP
+        "http://metadata.google.internal/v1",  # 元数据主机名
+        "http://host.docker.internal/v1",  # 容器主机名
+    ],
+)
+async def test_ssrf_guard_rejects_illegal_targets(bad_url):
+    with pytest.raises(UnsafeUrlError):
+        validate_base_url_literal(bad_url)
+
+
+async def test_admin_create_rejects_unsafe_base_url(client, db_session):
+    """入库 validator 双防线：非法出站地址在建配置阶段即被拒绝。"""
+    _, admin_h = await admin_headers(db_session)
+    resp = await client.post(
+        "/api/v1/admin/ai-models",
+        json={
+            "name": "非法地址模型",
+            "model_type": "CHAT",
+            "provider": "openai_compatible",
+            "base_url": "http://127.0.0.1/v1",
+            "model_name": "evil-chat",
+            "api_key": "sk-evil",
+            "priority_role": "PRIMARY",
+        },
+        headers=admin_h,
+    )
+    assert resp.status_code in (400, 422), resp.text
+
+
+async def test_outbound_guard_blocks_unsafe_chat_and_stream(db_session):
+    """_request_chat 与 _iter_stream_deltas 连接前均断言实际目标。"""
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://10.0.0.5/v1", model_name="unsafe-chat",
+    )
+    gateway = LLMGateway(db_session, tenant_id)
+    with pytest.raises(AiProviderUnavailableError):
+        await gateway.chat_completion(messages=[{"role": "user", "content": "hi"}])
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in gateway.chat_completion_stream(messages=[{"role": "user", "content": "hi"}]):
+            pass
+
+
+async def test_outbound_guard_blocks_unsafe_embeddings(db_session):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="EMBEDDING",
+        base_url="http://192.168.1.10/v1", model_name="unsafe-embed",
+    )
+    with pytest.raises(AiProviderUnavailableError):
+        await LLMGateway(db_session, tenant_id).create_embeddings(["待向量化句子"])
+
+
+async def test_test_config_blocks_unsafe_target(db_session):
+    """service.test_config 连接前断言实际目标（元数据地址被拦截）。"""
+    tenant_id = await _get_tenant_id(db_session)
+    config = await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://169.254.169.254/latest", model_name="meta-chat",
+    )
+    result = await AiModelConfigService(db_session).test_config(
+        tenant_id=tenant_id, config_id=str(config.id)
+    )
+    assert result["success"] is False
+    assert "不被允许" in result["message"] or "禁止" in result["message"]
+
+
+# ---------- 流式主备切换状态机（S5-A） ----------
+
+
+async def test_stream_first_packet_timeout_failover(db_session, monkeypatch):
+    """首包（首个非空正文）超时且未吐正文 → 写 FAILED 后切 BACKUP，双流水 + is_fallback。"""
+    monkeypatch.setattr(gateway_module, "FIRST_PACKET_TIMEOUT_SECONDS", 0.15)
+    monkeypatch.setattr(gateway_module, "TOTAL_BUDGET_SECONDS", 2.0)
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://primary.example/v1", model_name="primary-firstpacket",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="http://backup.example/v1", model_name="backup-firstpacket",
+    )
+
+    async def fake(self, config, messages, temperature, max_tokens):
+        if config.priority_role == "PRIMARY":
+            await asyncio.sleep(5)  # 超过首包 8s（此处缩放为 0.15s）→ 被取消
+            yield ("never", None)
+        else:
+            yield ("备用正文", None)
+            yield ("", {"prompt_tokens": 3, "completion_tokens": 2})
+
+    monkeypatch.setattr(LLMGateway, "_iter_stream_deltas", fake)
+    gateway = LLMGateway(db_session, tenant_id)
+    collected = []
+    async for chunk in gateway.chat_completion_stream(messages=[{"role": "user", "content": "你好"}]):
+        collected.append(chunk)
+
+    assert "".join(c.delta for c in collected if c.delta) == "备用正文"
+    finished = [c for c in collected if c.finished]
+    assert finished and finished[0].result.is_fallback is True
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 2
+    failed = [log for log in logs if log.status == "FAILED"]
+    success = [log for log in logs if log.status == "SUCCESS"]
+    assert failed and failed[0].error_code == "FIRST_PACKET_TIMEOUT"
+    assert failed[0].is_fallback is False
+    assert success and success[0].is_fallback is True
+
+
+async def test_stream_after_body_broken_does_not_fallback(db_session, monkeypatch):
+    """正文已出后断流 → 不切备用，抛 AiProviderUnavailable（供 SSE error 帧）。"""
+    monkeypatch.setattr(gateway_module, "FIRST_PACKET_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(gateway_module, "TOTAL_BUDGET_SECONDS", 0.4)
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://primary.example/v1", model_name="primary-broken",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="http://backup.example/v1", model_name="backup-broken",
+    )
+    backup_calls: list[str] = []
+
+    async def fake(self, config, messages, temperature, max_tokens):
+        if config.priority_role == "PRIMARY":
+            yield ("部分正文", None)
+            await asyncio.sleep(5)  # 正文后卡死
+            yield ("不应到达", None)
+        else:
+            backup_calls.append(config.model_name)
+            yield ("备用不应使用", None)
+
+    monkeypatch.setattr(LLMGateway, "_iter_stream_deltas", fake)
+    gateway = LLMGateway(db_session, tenant_id)
+    collected = []
+    with pytest.raises(AiProviderUnavailableError):
+        async for chunk in gateway.chat_completion_stream(messages=[{"role": "user", "content": "你好"}]):
+            collected.append(chunk)
+
+    assert collected and collected[0].delta == "部分正文"
+    assert backup_calls == []
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].status == "FAILED" and logs[0].error_code == "STREAM_BROKEN"
+
+
+async def test_stream_shared_total_budget_not_reset_on_failover(db_session, monkeypatch):
+    """30s 总预算由主备共享；切备用不重置计时（此处按比例缩放验证）。"""
+    monkeypatch.setattr(gateway_module, "FIRST_PACKET_TIMEOUT_SECONDS", 0.4)
+    monkeypatch.setattr(gateway_module, "TOTAL_BUDGET_SECONDS", 0.5)
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://primary.example/v1", model_name="primary-budget",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="http://backup.example/v1", model_name="backup-budget",
+    )
+
+    async def fake(self, config, messages, temperature, max_tokens):
+        await asyncio.sleep(0.45)  # 超过首包 0.4s，两次尝试都超时
+        yield ("late", None)
+
+    monkeypatch.setattr(LLMGateway, "_iter_stream_deltas", fake)
+    gateway = LLMGateway(db_session, tenant_id)
+    start = time.perf_counter()
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in gateway.chat_completion_stream(messages=[{"role": "user", "content": "你好"}]):
+            pass
+    elapsed = time.perf_counter() - start
+
+    # 若切换重置计时：两次各 ~0.4s ≈ 0.8s；共享预算应为 ~0.5s
+    assert elapsed < 0.7, elapsed
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 2
+    assert all(log.status == "FAILED" and log.error_code == "FIRST_PACKET_TIMEOUT" for log in logs)
+    assert {log.is_fallback for log in logs} == {False, True}

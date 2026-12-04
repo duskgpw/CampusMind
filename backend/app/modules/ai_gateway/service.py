@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import BadRequestError, NotFoundError
 from app.core.config import settings
+from app.core.net_guard import UnsafeUrlError, async_assert_safe_base_url
 from app.core.security import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.models import AiModelConfig, User
 from app.modules.audit.service import AuditService
@@ -205,10 +206,21 @@ class AiModelConfigService:
             }
         try:
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(_FIRST_PACKET_TIMEOUT_SECONDS)
+                timeout=httpx.Timeout(_FIRST_PACKET_TIMEOUT_SECONDS),
+                follow_redirects=False,
             ) as client:
+                final_url = config.base_url.rstrip("/") + path
+                # 连接前再次断言最终 URL 与解析主机（第二道防线）
+                try:
+                    await async_assert_safe_base_url(final_url)
+                except UnsafeUrlError as exc:
+                    return {
+                        "success": False,
+                        "latency_ms": self._elapsed_ms(start),
+                        "message": f"目标地址不被允许：{exc}",
+                    }
                 response = await client.post(
-                    config.base_url.rstrip("/") + path,
+                    final_url,
                     json=payload,
                     headers={"Authorization": f"Bearer {api_key}"},
                 )

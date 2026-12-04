@@ -7,7 +7,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.net_guard import validate_base_url_literal
 
 
 class AiModelCreate(BaseModel):
@@ -24,6 +26,12 @@ class AiModelCreate(BaseModel):
     input_price_per_1k: float | None = Field(default=None, ge=0)
     output_price_per_1k: float | None = Field(default=None, ge=0)
 
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        validate_base_url_literal(value)
+        return value
+
 
 class AiModelUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -39,6 +47,14 @@ class AiModelUpdate(BaseModel):
     timeout_seconds: int | None = Field(default=None, ge=1, le=300)
     input_price_per_1k: float | None = Field(default=None, ge=0)
     output_price_per_1k: float | None = Field(default=None, ge=0)
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        validate_base_url_literal(value)
+        return value
 
 
 class AiModelOut(BaseModel):
