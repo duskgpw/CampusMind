@@ -16,8 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import BadRequestError, NotFoundError
+from app.core import net_guard
 from app.core.config import settings
-from app.core.net_guard import UnsafeUrlError, async_assert_safe_base_url
+from app.core.net_guard import UnsafeUrlError
 from app.core.security import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.models import AiModelConfig, User
 from app.modules.audit.service import AuditService
@@ -204,26 +205,25 @@ class AiModelConfigService:
                 "dimensions": settings.EMBEDDING_DIM,
                 "encoding_format": "float",
             }
+        final_url = config.base_url.rstrip("/") + path
+
         try:
-            async with httpx.AsyncClient(
+            client, request = await net_guard.prepare_safe_request(
+                "POST",
+                final_url,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
                 timeout=httpx.Timeout(_FIRST_PACKET_TIMEOUT_SECONDS),
-                follow_redirects=False,
-            ) as client:
-                final_url = config.base_url.rstrip("/") + path
-                # 连接前再次断言最终 URL 与解析主机（第二道防线）
-                try:
-                    await async_assert_safe_base_url(final_url)
-                except UnsafeUrlError as exc:
-                    return {
-                        "success": False,
-                        "latency_ms": self._elapsed_ms(start),
-                        "message": f"目标地址不被允许：{exc}",
-                    }
-                response = await client.post(
-                    final_url,
-                    json=payload,
-                    headers={"Authorization": f"Bearer {api_key}"},
-                )
+            )
+        except UnsafeUrlError as exc:
+            return {
+                "success": False,
+                "latency_ms": self._elapsed_ms(start),
+                "message": f"目标地址不被允许：{exc}",
+            }
+        try:
+            async with client:
+                response = await client.send(request)
         except httpx.HTTPError as exc:
             return {
                 "success": False,

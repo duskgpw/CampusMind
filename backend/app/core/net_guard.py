@@ -17,7 +17,10 @@
 import ipaddress
 import os
 import socket
-from urllib.parse import urlsplit
+from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
 
 from app.core.config import settings
 
@@ -163,3 +166,116 @@ async def async_assert_safe_base_url(url: str) -> None:
     if not ips:
         raise UnsafeUrlError(f"无法解析主机：{host}")
     _assert_resolved(host, ips)
+
+# ---------------------------------------------------------------------------
+# 受控出站传输（M03-P1-01）：将连接目标绑定到校验过的 IP，同时保留原主机名
+# 的 Host 头 / TLS SNI 与证书主机名校验，消除 DNS 重绑定窗口。
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SafeTarget:
+    """受控出站目标：safe_url 的连接主机已被替换为 connect_ip，其余保持原样。"""
+
+    scheme: str
+    host: str            # 原始主机名（用于 Host 头与 SNI/证书校验）
+    port: int
+    connect_ip: str      # 校验通过的连接 IP
+    safe_url: str        # 主机替换为 connect_ip 后的最终 URL
+    host_header: str     # 原始主机名（非默认端口时带 :port）
+    sni_hostname: str    # TLS SNI / 证书主机名校验使用原始主机名
+
+
+def make_safe_target(url: str, connect_ip: str) -> SafeTarget:
+    """基于原始 URL 与校验过的连接 IP 构造受控目标（不做 DNS 解析）。"""
+    scheme, host, port = _parse(url)
+    default_port = 443 if scheme == "https" else 80
+    ip_netloc = f"[{connect_ip}]" if ":" in connect_ip else connect_ip
+    netloc = ip_netloc if port == default_port else f"{ip_netloc}:{port}"
+    split = urlsplit(url.strip())
+    safe_url = urlunsplit((scheme, netloc, split.path, split.query, ""))
+    host_header = host if port == default_port else f"{host}:{port}"
+    return SafeTarget(
+        scheme=scheme,
+        host=host,
+        port=port,
+        connect_ip=connect_ip,
+        safe_url=safe_url,
+        host_header=host_header,
+        sni_hostname=host,
+    )
+
+
+async def _resolve_host_async(host: str, port: int) -> list[str]:
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(
+            host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except socket.gaierror as exc:
+        raise UnsafeUrlError(f"无法解析主机：{host}") from exc
+    # 去重且优先 IPv4（部分环境默认 IPv6 不可达），提升连接成功率
+    ips: list[str] = []
+    for info in infos:
+        ip = info[4][0]
+        if ip not in ips:
+            ips.append(ip)
+    ips.sort(key=lambda value: 0 if ":" not in value else 1)
+    return ips
+
+
+async def resolve_safe_target(url: str) -> SafeTarget:
+    """解析并校验 URL，返回绑定到校验通过 IP 的受控目标。
+
+    校验语义与 async_assert_safe_base_url 一致（协议/主机名/全部解析结果 fail-closed）；
+    额外返回可实际连接的目标 IP，供受控客户端绑定。
+    """
+    _scheme, host, port = _parse(url)
+    if host in _allowlisted_hosts():
+        ips = await _resolve_host_async(host, port)
+        if not ips:
+            raise UnsafeUrlError(f"无法解析主机：{host}")
+        return make_safe_target(url, ips[0])
+    _validate_host_literal(host)
+    ips = await _resolve_host_async(host, port)
+    if not ips:
+        raise UnsafeUrlError(f"无法解析主机：{host}")
+    _assert_resolved(host, ips)
+    return make_safe_target(url, ips[0])
+
+
+def build_safe_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    """受控 httpx 客户端：禁止跟随重定向；可注入传输替身用于离线测试。"""
+    return httpx.AsyncClient(follow_redirects=False, transport=transport)
+
+
+async def prepare_safe_request(
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json: dict | None = None,
+    timeout: httpx.Timeout,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[httpx.AsyncClient, httpx.Request]:
+    """构造受控请求：连接目标绑定校验 IP，Host 头与 SNI 保留原主机名。
+
+    返回 (client, request)，调用方负责关闭 client。
+    """
+    target = await resolve_safe_target(url)
+    client = build_safe_client(transport=transport)
+    try:
+        request = client.build_request(
+            method,
+            target.safe_url,
+            json=json,
+            headers={**headers, "Host": target.host_header},
+            timeout=timeout,
+            extensions={"sni_hostname": target.sni_hostname},
+        )
+    except Exception:
+        await client.aclose()
+        raise
+    return client, request

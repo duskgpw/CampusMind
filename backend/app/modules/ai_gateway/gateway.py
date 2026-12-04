@@ -30,8 +30,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AiProviderUnavailableError
+from app.core import net_guard
 from app.core.config import settings
-from app.core.net_guard import UnsafeUrlError, async_assert_safe_base_url
+from app.core.net_guard import UnsafeUrlError
 from app.core.security import decrypt_api_key
 from app.models import AiModelConfig, AiUsageLog
 
@@ -50,6 +51,10 @@ class _StreamInterruptedError(Exception):
 
 class _FirstPacketTimeout(Exception):
     """内部标记：尚未吐出任何正文即超时/无正文，允许切 BACKUP。"""
+
+
+class _StreamPrematureEnd(Exception):
+    """内部标记：上游流在未见完成标志（[DONE]/finish_reason）即 EOF，属提前结束。"""
 
 
 @dataclass
@@ -225,6 +230,10 @@ class LLMGateway:
         for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
             is_fallback = attempt > 0
             start = time.perf_counter()
+            attempt_start = time.monotonic()
+            # M03-P1-02：每次尝试一次性固定"首正文"截止点 = min(尝试开始+8s, 全局30s 截止)；
+            # 仅含 usage 而无正文的帧不得重置该窗口。
+            first_body_deadline = min(attempt_start + FIRST_PACKET_TIMEOUT_SECONDS, deadline)
             chunks: list[str] = []
             upstream_usage: dict | None = None
             yielded_any = False
@@ -234,13 +243,13 @@ class LLMGateway:
             try:
                 # 首包阶段：以"首个非空正文 delta"为达标标志（响应头不算）
                 while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise _FirstPacketTimeout("total budget exhausted before first packet")
+                    wait_for_first = first_body_deadline - time.monotonic()
+                    if wait_for_first <= 0:
+                        raise _FirstPacketTimeout("first body deadline exceeded")
                     try:
                         delta, usage = await asyncio.wait_for(
                             aiter.__anext__(),
-                            timeout=min(FIRST_PACKET_TIMEOUT_SECONDS, remaining),
+                            timeout=wait_for_first,
                         )
                     except StopAsyncIteration:
                         raise _FirstPacketTimeout("stream ended before first content") from None
@@ -334,31 +343,31 @@ class LLMGateway:
         max_tokens: int | None,
     ) -> AsyncIterator[tuple[str, dict | None]]:
         url = config.base_url.rstrip("/") + "/chat/completions"
-        # 连接前再次断言最终 URL 与解析主机（第二道防线）
-        await async_assert_safe_base_url(url)
         payload = self._chat_payload(config, messages, temperature, max_tokens, stream=True)
-        async with httpx.AsyncClient(follow_redirects=False) as client:
-            request = client.build_request(
-                "POST",
-                url,
-                json=payload,
-                headers=self._headers(config),
-                timeout=httpx.Timeout(
-                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
-                    read=TOTAL_BUDGET_SECONDS,
-                    write=FIRST_PACKET_TIMEOUT_SECONDS,
-                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
-                ),
-            )
+        client, request = await net_guard.prepare_safe_request(
+            "POST",
+            url,
+            headers=self._headers(config),
+            json=payload,
+            timeout=httpx.Timeout(
+                connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                read=TOTAL_BUDGET_SECONDS,
+                write=FIRST_PACKET_TIMEOUT_SECONDS,
+                pool=FIRST_PACKET_TIMEOUT_SECONDS,
+            ),
+        )
+        async with client:
             response = await client.send(request, stream=True)
             try:
                 response.raise_for_status()
+                completed = False
                 async for raw_line in response.aiter_lines():
                     line = raw_line.strip()
                     if not line.startswith("data:"):
                         continue
                     data = line[len("data:") :].strip()
                     if data == "[DONE]":
+                        completed = True
                         break
                     try:
                         obj = json.loads(data)
@@ -370,8 +379,14 @@ class LLMGateway:
                     if choices:
                         delta = choices[0].get("delta") or {}
                         delta_content = delta.get("content") or ""
+                        # M03-P1-03：finish_reason 非 null 视为兼容供应商的显式完成标志
+                        if choices[0].get("finish_reason") is not None:
+                            completed = True
                     if delta_content or usage:
                         yield delta_content, usage
+                if not completed:
+                    # 未见 [DONE]/finish_reason 即 EOF → 提前结束（由外层按是否已出正文分流）
+                    raise _StreamPrematureEnd("upstream stream ended without completion marker")
             finally:
                 await response.aclose()
 
@@ -385,22 +400,20 @@ class LLMGateway:
         max_tokens: int | None,
     ) -> tuple[str, dict | None]:
         url = config.base_url.rstrip("/") + "/chat/completions"
-        # 连接前再次断言最终 URL 与解析主机（第二道防线）
-        await async_assert_safe_base_url(url)
         payload = self._chat_payload(config, messages, temperature, max_tokens, stream=False)
-        async with httpx.AsyncClient(follow_redirects=False) as client:
-            request = client.build_request(
-                "POST",
-                url,
-                json=payload,
-                headers=self._headers(config),
-                timeout=httpx.Timeout(
-                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
-                    read=self._upstream_read_timeout(config),
-                    write=FIRST_PACKET_TIMEOUT_SECONDS,
-                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
-                ),
-            )
+        client, request = await net_guard.prepare_safe_request(
+            "POST",
+            url,
+            headers=self._headers(config),
+            json=payload,
+            timeout=httpx.Timeout(
+                connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                read=self._upstream_read_timeout(config),
+                write=FIRST_PACKET_TIMEOUT_SECONDS,
+                pool=FIRST_PACKET_TIMEOUT_SECONDS,
+            ),
+        )
+        async with client:
             response = await client.send(request, stream=True)
             try:
                 response.raise_for_status()
@@ -421,27 +434,25 @@ class LLMGateway:
         self, config: AiModelConfig, batch: list[str]
     ) -> tuple[list[list[float]], int]:
         url = config.base_url.rstrip("/") + "/embeddings"
-        # 连接前再次断言最终 URL 与解析主机（第二道防线）
-        await async_assert_safe_base_url(url)
         payload = {
             "model": config.model_name,
             "input": batch,
             "dimensions": settings.EMBEDDING_DIM,
             "encoding_format": "float",
         }
-        async with httpx.AsyncClient(follow_redirects=False) as client:
-            request = client.build_request(
-                "POST",
-                url,
-                json=payload,
-                headers=self._headers(config),
-                timeout=httpx.Timeout(
-                    connect=FIRST_PACKET_TIMEOUT_SECONDS,
-                    read=self._upstream_read_timeout(config),
-                    write=FIRST_PACKET_TIMEOUT_SECONDS,
-                    pool=FIRST_PACKET_TIMEOUT_SECONDS,
-                ),
-            )
+        client, request = await net_guard.prepare_safe_request(
+            "POST",
+            url,
+            headers=self._headers(config),
+            json=payload,
+            timeout=httpx.Timeout(
+                connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                read=self._upstream_read_timeout(config),
+                write=FIRST_PACKET_TIMEOUT_SECONDS,
+                pool=FIRST_PACKET_TIMEOUT_SECONDS,
+            ),
+        )
+        async with client:
             response = await client.send(request, stream=True)
             try:
                 response.raise_for_status()
@@ -575,6 +586,8 @@ class LLMGateway:
     def _classify_error(exc: Exception) -> str:
         if isinstance(exc, _FirstPacketTimeout):
             return "FIRST_PACKET_TIMEOUT"
+        if isinstance(exc, _StreamPrematureEnd):
+            return "PREMATURE_EOF"
         if isinstance(exc, _StreamInterruptedError):
             return "STREAM_BROKEN"
         if isinstance(exc, UnsafeUrlError):

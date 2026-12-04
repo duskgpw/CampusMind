@@ -6,7 +6,9 @@ S5-A 增补：SSRF 四路径连接前防护（回环/私网/链路本地/元数�
 
 import asyncio
 import time
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -15,7 +17,8 @@ from app.common.exceptions import (
     QuotaExceededError,
     RateLimitedError,
 )
-from app.core.net_guard import UnsafeUrlError, validate_base_url_literal
+from app.core import net_guard
+from app.core.net_guard import UnsafeUrlError, make_safe_target, validate_base_url_literal
 from app.core.redis import get_redis
 from app.core.security import encrypt_api_key, mask_api_key
 from app.models import AiModelConfig, AiUsageLog, Tenant
@@ -415,3 +418,331 @@ async def test_stream_shared_total_budget_not_reset_on_failover(db_session, monk
     assert len(logs) == 2
     assert all(log.status == "FAILED" and log.error_code == "FIRST_PACKET_TIMEOUT" for log in logs)
     assert {log.is_fallback for log in logs} == {False, True}
+
+# ---------- M03-P1-01：受控出站传输绑定校验 IP（离线传输替身） ----------
+
+_FAKE_IPS = {
+    "api.example.com": "203.0.113.9",
+    "primary.example": "203.0.113.10",
+    "backup.example": "203.0.113.11",
+}
+
+
+def _install_offline_outbound(monkeypatch, handler):
+    """将 resolve_safe_target 与 build_safe_client 替换为离线传输替身：无 DNS、无真实网络。"""
+    captured: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return handler(request)
+
+    transport = httpx.MockTransport(_handler)
+
+    async def fake_resolve_safe_target(url: str):
+        host = urlsplit(url).hostname or ""
+        return make_safe_target(url, _FAKE_IPS.get(host, "203.0.113.9"))
+
+    def fake_build_safe_client(*args, **kwargs):
+        return httpx.AsyncClient(transport=transport, follow_redirects=False)
+
+    monkeypatch.setattr(net_guard, "resolve_safe_target", fake_resolve_safe_target)
+    monkeypatch.setattr(net_guard, "build_safe_client", fake_build_safe_client)
+    return captured
+
+
+def _sse(*frames: str) -> bytes:
+    return "".join(f"data: {frame}\n\n" for frame in frames).encode("utf-8")
+
+
+def _assert_bound(request: httpx.Request, *, host: str, ip: str) -> None:
+    assert request.url.host == ip
+    assert request.headers["host"] == host
+    assert request.extensions.get("sni_hostname") == host
+
+
+async def test_outbound_stream_binds_validated_ip(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="bind-stream",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(
+                '{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}',
+                "[DONE]",
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    captured = _install_offline_outbound(monkeypatch, handler)
+    chunks = [
+        chunk
+        async for chunk in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        )
+    ]
+    assert "".join(c.delta for c in chunks if c.delta) == "hi"
+    _assert_bound(captured[0], host="api.example.com", ip="203.0.113.9")
+
+
+async def test_outbound_chat_binds_validated_ip(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="bind-chat",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    captured = _install_offline_outbound(monkeypatch, handler)
+    result = await LLMGateway(db_session, tenant_id).chat_completion(
+        messages=[{"role": "user", "content": "x"}]
+    )
+    assert result.content == "ok"
+    _assert_bound(captured[0], host="api.example.com", ip="203.0.113.9")
+
+
+async def test_outbound_embeddings_binds_validated_ip(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="EMBEDDING",
+        base_url="https://api.example.com/v1", model_name="bind-embed",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"embedding": [0.1] * 8, "index": 0}],
+                "usage": {"prompt_tokens": 1},
+            },
+        )
+
+    captured = _install_offline_outbound(monkeypatch, handler)
+    vectors = await LLMGateway(db_session, tenant_id).create_embeddings(["t"])
+    assert len(vectors) == 1
+    _assert_bound(captured[0], host="api.example.com", ip="203.0.113.9")
+
+
+async def test_outbound_test_config_binds_validated_ip(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    config = await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="bind-test",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "pong"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    captured = _install_offline_outbound(monkeypatch, handler)
+    result = await AiModelConfigService(db_session).test_config(
+        tenant_id=tenant_id, config_id=str(config.id)
+    )
+    assert result["success"] is True, result
+    _assert_bound(captured[0], host="api.example.com", ip="203.0.113.9")
+
+
+# ---------- M03-P1-02：首正文 8s 固定截止（虚拟时钟，usage-only 帧不重置） ----------
+
+
+async def test_first_body_deadline_not_rearmed_by_usage_frames(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="http://primary.example/v1", model_name="usage-primary",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="http://backup.example/v1", model_name="usage-backup",
+    )
+
+    class _VirtualClock:
+        def __init__(self) -> None:
+            self.t = 1000.0
+
+        def monotonic(self) -> float:
+            return self.t
+
+        def perf_counter(self) -> float:
+            return time.perf_counter()
+
+    clock = _VirtualClock()
+    monkeypatch.setattr(gateway_module, "time", clock)
+    monkeypatch.setattr(gateway_module, "FIRST_PACKET_TIMEOUT_SECONDS", 8.0)
+    monkeypatch.setattr(gateway_module, "TOTAL_BUDGET_SECONDS", 30.0)
+
+    async def fake(self, config, messages, temperature, max_tokens):
+        if config.priority_role == "PRIMARY":
+            while True:
+                clock.t += 3.0  # 累计 >8s 仍只有 usage、无正文
+                yield ("", {"prompt_tokens": 1})
+        else:
+            clock.t += 0.1
+            yield ("备用正文", None)
+            yield ("", {"prompt_tokens": 2, "completion_tokens": 1})
+
+    monkeypatch.setattr(LLMGateway, "_iter_stream_deltas", fake)
+    gateway = LLMGateway(db_session, tenant_id)
+    chunks = [
+        c
+        async for c in gateway.chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        )
+    ]
+    assert "".join(c.delta for c in chunks if c.delta) == "备用正文"
+    finished = [c for c in chunks if c.finished]
+    assert finished and finished[0].result.is_fallback is True
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 2
+    failed = [log for log in logs if log.status == "FAILED"]
+    success = [log for log in logs if log.status == "SUCCESS"]
+    assert failed and failed[0].error_code == "FIRST_PACKET_TIMEOUT"
+    assert failed[0].is_fallback is False
+    assert success and success[0].is_fallback is True
+
+
+# ---------- M03-P1-03：区分显式完成标志与提前 EOF（离线传输替身） ----------
+
+
+async def test_stream_complete_done_marker_succeeds(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://primary.example/v1", model_name="complete-primary",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(
+                '{"choices":[{"delta":{"content":"完整回答"},"finish_reason":"stop"}]}',
+                "[DONE]",
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    chunks = [
+        c
+        async for c in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        )
+    ]
+    assert "".join(c.delta for c in chunks if c.delta) == "完整回答"
+    finished = [c for c in chunks if c.finished]
+    assert finished and finished[0].result.content == "完整回答"
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1 and logs[0].status == "SUCCESS"
+
+
+async def test_stream_premature_eof_after_body_broken_no_fallback(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://primary.example/v1", model_name="premature-primary",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="https://backup.example/v1", model_name="premature-backup",
+    )
+    backup_calls: list[str] = []
+
+    def handler(request):
+        host = request.headers.get("host", "")
+        if host.startswith("backup"):
+            backup_calls.append(host)
+            return httpx.Response(
+                200,
+                content=_sse(
+                    '{"choices":[{"delta":{"content":"备用"},"finish_reason":"stop"}]}',
+                    "[DONE]",
+                ),
+                headers={"content-type": "text/event-stream"},
+            )
+        # 部分正文后 EOF：无 [DONE]、无 finish_reason
+        return httpx.Response(
+            200,
+            content=_sse('{"choices":[{"delta":{"content":"部分"}}]}'),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    collected = []
+    with pytest.raises(AiProviderUnavailableError):
+        async for chunk in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        ):
+            collected.append(chunk)
+    assert "".join(c.delta for c in collected if c.delta) == "部分"
+    assert backup_calls == []  # 已出正文后提前 EOF：不切备用
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].status == "FAILED" and logs[0].error_code == "STREAM_BROKEN"
+
+
+async def test_stream_premature_eof_zero_body_triggers_fallback(db_session, monkeypatch):
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://primary.example/v1", model_name="zeroeof-primary",
+    )
+    await _insert_model(
+        db_session, tenant_id, role="BACKUP", model_type="CHAT",
+        base_url="https://backup.example/v1", model_name="zeroeof-backup",
+    )
+
+    def handler(request):
+        host = request.headers.get("host", "")
+        if host.startswith("backup"):
+            return httpx.Response(
+                200,
+                content=_sse(
+                    '{"choices":[{"delta":{"content":"备用完整"},"finish_reason":"stop"}]}',
+                    "[DONE]",
+                ),
+                headers={"content-type": "text/event-stream"},
+            )
+        # 零正文 + 提前 EOF（首包阶段）
+        return httpx.Response(200, content=b"", headers={"content-type": "text/event-stream"})
+
+    _install_offline_outbound(monkeypatch, handler)
+    chunks = [
+        c
+        async for c in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        )
+    ]
+    assert "".join(c.delta for c in chunks if c.delta) == "备用完整"
+    finished = [c for c in chunks if c.finished]
+    assert finished and finished[0].result.is_fallback is True
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 2
+    failed = [log for log in logs if log.status == "FAILED"]
+    success = [log for log in logs if log.status == "SUCCESS"]
+    assert failed and failed[0].error_code == "PREMATURE_EOF"
+    assert failed[0].is_fallback is False
+    assert success and success[0].is_fallback is True
