@@ -83,7 +83,7 @@ async def login(
     return Envelope(message="登录成功", data=data, request_id=_request_id(request))
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=Envelope)
 async def logout(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),

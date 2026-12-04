@@ -45,7 +45,7 @@ async def _get_tenant_user_or_404(session: AsyncSession, tenant_id: UUID, user_i
     return user
 
 
-@router.get("", response_model=Envelope[PageData[UserOut]])
+@admin_users_router.get("", response_model=Envelope[PageData[UserOut]])
 async def list_users(
     request: Request,
     page: int = Query(default=1, ge=1),
@@ -75,7 +75,7 @@ async def list_users(
     return Envelope(data=data, request_id=_request_id(request))
 
 
-@router.post("", response_model=Envelope[UserOut], status_code=201)
+@admin_users_router.post("", response_model=Envelope[UserOut], status_code=201)
 async def create_user(
     payload: AdminUserCreate,
     request: Request,
@@ -100,7 +100,7 @@ async def create_user(
     )
 
 
-@router.patch("/{user_id}/status", response_model=Envelope[UserOut])
+@admin_users_router.patch("/{user_id}/status", response_model=Envelope[UserOut])
 async def change_user_status(
     user_id: UUID,
     payload: UserStatusUpdate,
@@ -126,7 +126,7 @@ async def change_user_status(
     )
 
 
-@router.patch("/{user_id}/role", response_model=Envelope[UserOut])
+@admin_users_router.patch("/{user_id}/role", response_model=Envelope[UserOut])
 async def change_user_role(
     user_id: UUID,
     payload: UserRoleUpdate,
@@ -152,7 +152,7 @@ async def change_user_role(
     )
 
 
-@router.post("/{user_id}/reset-password", response_model=Envelope[ResetPasswordResponse])
+@admin_users_router.post("/{user_id}/reset-password", response_model=Envelope[ResetPasswordResponse])
 async def reset_user_password(
     user_id: UUID,
     request: Request,

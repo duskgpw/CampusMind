@@ -1,11 +1,12 @@
 """全部 ORM 模型的统一装配与导出（design.md C-DB-MODELS@1）。
 
-alembic env.py 只需 import 本模块即可把 16 张表注册进 Base.metadata。
+alembic env.py 只需 import 本模块即可把 18 张表注册进 Base.metadata。
 """
 
 from app.core.database import Base
 from app.modules.ai_gateway.models import AiModelConfig, AiUsageLog
 from app.modules.audit.models import AuditLog
+from app.modules.chat.agent_models import AgentRegistry, AgentRunLog
 from app.modules.chat.models import Conversation, Message
 from app.modules.guides.models import Faq, ServiceGuide
 from app.modules.knowledge.models import (
@@ -26,6 +27,8 @@ __all__ = [
     "RoleApplication",
     "Conversation",
     "Message",
+    "AgentRegistry",
+    "AgentRunLog",
     "KnowledgeCategory",
     "KnowledgeDocument",
     "KnowledgeChunk",

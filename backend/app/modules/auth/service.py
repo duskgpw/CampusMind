@@ -80,12 +80,14 @@ async def register_user(
 async def authenticate_user(
     session: AsyncSession, *, tenant_id: uuid.UUID, email: str, password: str
 ) -> User:
-    """校验凭据与 ACTIVE 状态；失败统一文案防账号枚举。"""
+    """校验凭据与 ACTIVE 状态；账号不存在、密码错误、被禁用统一文案防枚举。"""
     user = await get_user_by_email(session, tenant_id=tenant_id, email=email)
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None:
         raise UnauthorizedError("邮箱或密码不正确")
-    if user.status != "ACTIVE":
-        raise UnauthorizedError("账号已被禁用，请联系管理员")
+    # 禁用账号同样完整校验一次哈希，避免通过响应时间区分账号状态
+    password_ok = verify_password(password, user.password_hash)
+    if not password_ok or user.status != "ACTIVE":
+        raise UnauthorizedError("邮箱或密码不正确")
     return user
 
 

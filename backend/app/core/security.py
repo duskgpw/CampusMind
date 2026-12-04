@@ -37,8 +37,8 @@ def verify_password(plain: str, hashed: str) -> bool:
     try:
         _password_hasher.verify(hashed, plain)
         return True
-    except argon2.exceptions.VerificationError:
-        # 覆盖 VerifyMismatchError 与 InvalidHashError（两者均为其子类）
+    except (argon2.exceptions.VerificationError, argon2.exceptions.InvalidHashError):
+        # VerificationError 覆盖 VerifyMismatchError；损坏的哈希由 InvalidHashError 分支兜底
         return False
 
 

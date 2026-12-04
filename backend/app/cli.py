@@ -1,7 +1,7 @@
 """受控运维 CLI（design.md C-CLI@1）。
 
 用法（在 backend/ 目录）：
-    python -m app.cli init-system    # 幂等种子：默认租户/配额策略/知识分类/可选初始管理员
+    python -m app.cli init-system    # 幂等种子：默认租户/配额策略/知识分类/五类 Agent/可选初始管理员
     python -m app.cli create-admin   # 交互创建 ADMIN
 """
 
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.security import hash_password  # C-SECURITY@1 冻结契约签名
-from app.models import KnowledgeCategory, QuotaPolicy, Tenant, User
+from app.models import AgentRegistry, KnowledgeCategory, QuotaPolicy, Tenant, User
 
 WELCOME_MESSAGE_SEED = (
     "你好，我是云南财经大学智能校园助手。你可以查询校规校纪与办事指南，"
@@ -38,6 +38,82 @@ CATEGORY_SEED: list[tuple[str, str]] = [
     ("student_handbook", "学生手册"),
     ("aid_policy", "奖助政策"),
     ("life_service", "生活服务"),
+]
+
+AGENT_SEED: list[dict] = [
+    {
+        "agent_key": "master",
+        "display_name": "Master Agent",
+        "sort_order": 0,
+        "supported_intents": [
+            "CAMPUS_RAG",
+            "GENERAL_CAMPUS",
+            "ACADEMIC",
+            "CAMPUS_LIFE",
+            "SERVICE_GUIDE",
+            "HYBRID",
+            "GENERAL",
+            "OUT_OF_SCOPE_PRIVATE",
+        ],
+        "tool_whitelist": [],
+        "duty_prompt": (
+            "你是云南财经大学智能校园助手的调度中枢（Master Agent）。"
+            "你的职责是理解用户问题、判定意图、按需调度业务 Agent 并整合结果，不直接作答。"
+            "判定意图时必须遵守：校园事实类问题走知识检索，教务与奖助政策走 Academic Agent，"
+            "食堂宿舍网络等生活问题走 Campus Life Agent，办事流程走 Service Agent；"
+            "同一问题涉及多个领域时按顺序或并行调度。若问题与校园无关或涉及隐私、违规内容，"
+            "直接给出范围说明，不调用任何业务 Agent。无法判定时兜底为 GENERAL。"
+        ),
+    },
+    {
+        "agent_key": "campus_qa",
+        "display_name": "Campus QA Agent",
+        "sort_order": 1,
+        "supported_intents": ["CAMPUS_RAG", "GENERAL_CAMPUS"],
+        "tool_whitelist": ["kb_search", "doc_search", "datetime"],
+        "duty_prompt": (
+            "你是校园知识问答 Agent。你负责回答校园通用事实问题（校史校情、规章制度、校园设施等），"
+            "必须基于知识库检索结果作答，并标注引用来源；知识库无依据时明确说明未查到，不得编造。"
+            "需要当前日期、学期时间节点等信息时调用 datetime 工具。"
+        ),
+    },
+    {
+        "agent_key": "academic",
+        "display_name": "Academic Agent",
+        "sort_order": 2,
+        "supported_intents": ["ACADEMIC"],
+        "tool_whitelist": ["kb_search", "doc_search", "datetime", "calculate"],
+        "duty_prompt": (
+            "你是教务与学业事务 Agent。你负责解答选课、考试、成绩、学籍、休复学、毕业要求、"
+            "奖学金与助学金政策等问题，优先检索教务管理、学生手册、奖助政策分类的知识库内容。"
+            "涉及金额、学分、绩点等计算时调用 calculate 工具，并说明计算依据；"
+            "无检索依据时必须如实说明，不得给出未经确认的政策口径。"
+        ),
+    },
+    {
+        "agent_key": "campus_life",
+        "display_name": "Campus Life Agent",
+        "sort_order": 3,
+        "supported_intents": ["CAMPUS_LIFE"],
+        "tool_whitelist": ["kb_search", "doc_search", "datetime"],
+        "duty_prompt": (
+            "你是校园生活服务 Agent。你负责解答食堂、宿舍、网络、校历、场馆开放、校园卡等生活服务问题，"
+            "回答必须基于知识库检索结果并标注来源；涉及时间安排时调用 datetime 工具确认当前日期，"
+            "避免给出过期的作息与开放信息。"
+        ),
+    },
+    {
+        "agent_key": "service",
+        "display_name": "Service Agent",
+        "sort_order": 4,
+        "supported_intents": ["SERVICE_GUIDE"],
+        "tool_whitelist": ["kb_search", "doc_search", "info_digest"],
+        "duty_prompt": (
+            "你是办事指南 Agent。你负责解答各类办事流程问题（补办学生证、开具证明、报销、请假等），"
+            "优先使用 service_guides 与指南类知识文档，按办理条件、所需材料、办理地点、办理时限的顺序组织回答。"
+            "材料或步骤较多时调用 info_digest 汇总要点，并提示用户以学校官方渠道的正式通知为准。"
+        ),
+    },
 ]
 
 
@@ -115,6 +191,33 @@ async def init_system() -> int:
                 print(f"[init-system] 已创建知识分类：{name}")
             else:
                 print(f"[init-system] 知识分类已存在，跳过：{name}")
+
+        for seed in AGENT_SEED:
+            exists = (
+                await session.execute(
+                    select(AgentRegistry).where(
+                        AgentRegistry.tenant_id == tenant.id,
+                        AgentRegistry.agent_key == seed["agent_key"],
+                    )
+                )
+            ).scalar_one_or_none()
+            if exists is None:
+                session.add(
+                    AgentRegistry(
+                        tenant_id=tenant.id,
+                        agent_key=seed["agent_key"],
+                        display_name=seed["display_name"],
+                        duty_prompt=seed["duty_prompt"],
+                        supported_intents=seed["supported_intents"],
+                        tool_whitelist=seed["tool_whitelist"],
+                        model_type="CHAT",
+                        enabled=True,
+                        sort_order=seed["sort_order"],
+                    )
+                )
+                print(f"[init-system] 已创建 Agent：{seed['display_name']}")
+            else:
+                print(f"[init-system] Agent 已存在，跳过：{seed['display_name']}")
 
         if settings.INITIAL_ADMIN_EMAIL and settings.INITIAL_ADMIN_PASSWORD:
             email = settings.INITIAL_ADMIN_EMAIL.strip().lower()

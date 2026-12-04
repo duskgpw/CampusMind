@@ -45,7 +45,7 @@ async def update_me(
     return Envelope(message="资料更新成功", data=data, request_id=_request_id(request))
 
 
-@router.post("/me/password")
+@router.post("/me/password", response_model=Envelope)
 async def change_my_password(
     payload: ChangePasswordRequest,
     request: Request,

@@ -171,9 +171,12 @@ async def change_user_status(
     new_status: str,
     ip_address: str | None,
 ) -> None:
-    """启用/禁用账号：禁止禁用自己；事务内写审计，提交后写/清 Redis 吊销键。"""
+    """启用/禁用账号：禁止禁用自己；末位有效 ADMIN 不可禁用；提交后写/清 Redis 吊销键。"""
     if new_status == "DISABLED" and target.id == actor.id:
         raise BadRequestError("不能禁用自己")
+    if new_status == "DISABLED" and target.role == "ADMIN" and target.status == "ACTIVE":
+        if await _count_active_admins(session, target.tenant_id) <= 1:
+            raise BadRequestError("不能禁用最后一个有效管理员")
     old_status = target.status
     target.status = new_status
     action = "USER_DISABLE" if new_status == "DISABLED" else "USER_ENABLE"
@@ -200,18 +203,7 @@ async def change_user_role(
 ) -> None:
     """角色变更：末位有效 ADMIN 自降 → 400；同值变更仍记录审计（design.md §2.3 #7）。"""
     if target.role == "ADMIN" and new_role != "ADMIN" and target.status == "ACTIVE":
-        active_admins = (
-            await session.execute(
-                select(func.count())
-                .select_from(User)
-                .where(
-                    User.tenant_id == target.tenant_id,
-                    User.role == "ADMIN",
-                    User.status == "ACTIVE",
-                )
-            )
-        ).scalar_one()
-        if int(active_admins) <= 1:
+        if await _count_active_admins(session, target.tenant_id) <= 1:
             raise BadRequestError("不能降级最后一个有效管理员")
     old_role = target.role
     target.role = new_role
@@ -246,6 +238,22 @@ async def reset_user_password(
     )
     await session.commit()
     return temp_password
+
+
+async def _count_active_admins(session: AsyncSession, tenant_id: uuid.UUID) -> int:
+    """统计租户内 ACTIVE 管理员数量，供末位管理员保护使用。"""
+    count = (
+        await session.execute(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.tenant_id == tenant_id,
+                User.role == "ADMIN",
+                User.status == "ACTIVE",
+            )
+        )
+    ).scalar_one()
+    return int(count)
 
 
 async def _write_revocation_key(redis: Redis, user_id: uuid.UUID, *, revoke: bool) -> None:

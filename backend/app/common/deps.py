@@ -46,10 +46,14 @@ async def get_current_user(
         raise UnauthorizedError("缺少认证凭证")
 
     claims = decode_access_token(credentials.credentials)
-    jti: str = claims["jti"]
-    user_id: str = claims["sub"]
+    jti: str | None = claims.get("jti")
+    user_id: str | None = claims.get("sub")
+    tenant_id: str | None = claims.get("tid")
+    if not jti or not user_id or not tenant_id:
+        raise TokenRevokedError("登录凭证无效，请重新登录")
     try:
         user_pk = uuid.UUID(user_id)
+        tenant_pk = uuid.UUID(tenant_id)
     except ValueError as exc:
         raise TokenRevokedError("登录凭证无效，请重新登录") from exc
 
@@ -63,7 +67,10 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None:
         raise TokenRevokedError("账号不存在或已被移除")
-    if user.status == "DISABLED":
+    if user.tenant_id != tenant_pk:
+        # 令牌租户与账号归属不一致，视为无效凭证（跨租户隔离）
+        raise TokenRevokedError("登录凭证无效，请重新登录")
+    if user.status != "ACTIVE":
         raise TokenRevokedError("账号已被停用")
     return user
 

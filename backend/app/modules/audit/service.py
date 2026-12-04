@@ -19,7 +19,7 @@ class AuditService:
         action: str,
         target_type: str,
         target_id: str | None = None,
-        detail: dict = {},
+        detail: dict | None = None,
         ip_address: str | None = None,
     ) -> None:
         # audit_logs.tenant_id 为 NOT NULL，而契约 log 签名未含 tenant_id：
@@ -39,7 +39,7 @@ class AuditService:
                 action=action,
                 target_type=target_type,
                 target_id=target_id,
-                detail=detail,
+                detail=detail or {},
                 ip_address=ip_address,
             )
         )
