@@ -16,3 +16,14 @@
 | EV-0010 | 2026-12-04 | DOC | `documentation/CampusMind_全流程开发操作手册_V1.0.txt`（手册提取文本） | S1-01 | 主控 Agent | 已归档（来源：用户提供 .doc） |
 | EV-0011 | 2026-12-04 | DOC | `documentation/CampusMind_全流程开发操作手册_V1.1.txt`（增补第十章补充：独立 AI 质量审查与复测机制） | 手册升级 | 主控 Agent | 已归档（现行执行依据） |
 | EV-0012 | 2026-12-04 | DOC | `documentation/CampusMind_独立AI质量审查机制_源文本.txt`（用户提供源文档提取） | 手册升级 | 主控 Agent | 已归档 |
+| EV-0013 | 2026-12-04 | ARCH | `docs/architecture/01_系统架构设计.md` | S2-01 | 主控 Agent | 已归档 |
+| EV-0014 | 2026-12-04 | ARCH | `docs/architecture/02_架构审查报告.md` | S2-02 | 主控 Agent | 已归档 |
+| EV-0015 | 2026-12-04 | ARCH | `docs/database/01_数据库设计.md`（18 表冻结） | S2-03 | 后端 Agent | 已归档 |
+| EV-0016 | 2026-12-04 | ARCH | `docs/API/01_API接口规范.md`（§8 Agent 管理） | S2-04 | 主控 Agent | 已归档 |
+| EV-0017 | 2026-12-04 | ARCH | `docs/architecture/03_Agent与RAG架构.md` | S2-05 | AI 核心 Agent | 已归档 |
+| EV-0018 | 2026-12-04 | ARCH | `docs/architecture/04_部署架构与ADR.md`（ADR-007 v2/011/012） | S2-06 | 测试部署 Agent | 已归档 |
+| EV-0019 | 2026-12-04 | GIT | `evidence/06-git-history/20261204_v0.1_git-log.md`（5 commit + tag v0.1） | CM-INIT-001 | 主控 Agent | 已归档 |
+| EV-0020 | 2026-12-04 | PROMPT | `evidence/03-agent-prompts/S3-阶段3任务说明.md` | S3-01~04 | 主控 Agent | 已归档 |
+| EV-0021 | 2026-12-04 | TEST | `evidence/08-testing-reports/阶段3_模块自测报告.md` | S3-04 | 测试部署 Agent | 已归档（含未验证清单） |
+| EV-0022 | 2026-12-04 | CODEAUDIT | `docs/quality-audit/module-01/development-summary.md` | module-01 | 主控 Agent | 待 Antigravity 审查 |
+| EV-0023 | 2026-12-04 | GIT | 提交 487f2de（后端 14 文件）+ fdbd5a4（前端 6 文件） | 阶段3 | 主控 Agent | 已归档 |

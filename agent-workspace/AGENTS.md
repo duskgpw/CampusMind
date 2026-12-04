@@ -1,6 +1,6 @@
 # AGENTS.md — CampusMind 全体 Agent 共同规则
 
-> 本文件是五 Agent 协作的最高共同规则（依据《CampusMind 全流程开发操作手册 v1.0》）。所有 Agent 在接收任务前必须阅读并遵守。
+> 本文件是五 Agent 协作的最高共同规则（依据《CampusMind 全流程开发操作手册 v1.1》，含第十章补充「独立 AI 质量审查与复测机制」）。所有 Agent 在接收任务前必须阅读并遵守。
 
 ## 1. 项目概况
 - 项目：CampusMind——云南财经大学校园综合 AI 智能服务平台（单校首版，租户 `ynufe`）
@@ -13,7 +13,7 @@
 2. 功能模块表：`01 项目需求与PRD/02_功能模块表.md`
 3. 开发任务清单：`01 项目需求与PRD/03_开发任务清单.md`
 4. 需求验收标准：`01 项目需求与PRD/04_需求验收标准.md`
-5. API 契约：`agent-workspace/api-contract.md`（阶段 2 冻结前为空占位，禁止自行定义接口）
+5. API 契约：`agent-workspace/api-contract.md`（**已冻结 2026-12-04**，禁止自行定义接口）+ 架构冻结文档 `docs/architecture/*`、`docs/API/01_API接口规范.md`、`docs/database/01_数据库设计.md`
 6. 五 Agent 工作边界：`evidence/03-agent-prompts/01_五Agent工作边界.md`
 
 ## 3. 五 Agent 与文件所有权
@@ -51,6 +51,6 @@ Git 提交建议：
 4. 审查记录保存至 `docs/quality-audit/module-NN/`，并在 `evidence/evidence-index.md` 以 `CODEAUDIT` 登记。
 
 ## 7. 当前禁止事项
-- 未通过阶段 1 验收前，禁止开始大规模编码（仅允许目录/文档类准备）。
-- 禁止修改已冻结的 `01_最终PRD_v1.1.md`（变更须走 RFC）。
+- 阶段 2 验收通过、架构宣布冻结前，禁止开始阶段 3 大规模编码（仅允许目录/文档/配置类准备）。
+- 禁止修改已冻结的 `01_最终PRD_v1.1.md`、`docs/architecture/*`、`docs/API/01_API接口规范.md`、`docs/database/01_数据库设计.md`、`agent-workspace/api-contract.md`（变更须走 RFC）。
 - 禁止使用真实密钥/密码进入代码、日志、截图、PPT。
