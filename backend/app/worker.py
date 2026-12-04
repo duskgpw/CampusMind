@@ -1,0 +1,26 @@
+"""ARQ Worker 入口（C-DOCKER@1：worker 服务 command = python -m app.worker）。
+
+消费 Redis 队列任务 process_document(ctx, document_id)——知识库文档解析与向量化。
+"""
+
+from arq.connections import RedisSettings
+from arq.worker import run_worker
+
+from app.core.config import settings
+from app.core.logging import setup_logging
+from app.modules.knowledge.tasks import process_document
+
+setup_logging(settings.ENV)
+
+
+class WorkerSettings:
+    functions = [process_document]
+    redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
+    max_jobs = 4
+    # 大文档多批 embedding 耗时较长，放宽默认 300s 任务超时
+    job_timeout = 600
+    max_tries = 3
+
+
+if __name__ == "__main__":
+    run_worker(WorkerSettings)

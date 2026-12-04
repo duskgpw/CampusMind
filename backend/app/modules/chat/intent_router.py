@@ -1,0 +1,142 @@
+"""Hybrid 意图路由（ARCHITECTURE.md §7.1）：关键词快速通道 + 结合最近 4 轮上下文的轻量 LLM 分类。
+
+输出五类 intent 与补全指代后的改写检索词（rewritten_query）；
+LLM 分类失败或输出不合法时确定性兜底（GENERAL）。分类调用 usage_type='INTENT_ROUTER'，
+不占当日 CHAT 额度。
+"""
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+
+from app.modules.ai_gateway.gateway import LLMGateway
+from app.modules.chat.prompts import INTENT_SYSTEM_PROMPT
+
+logger = logging.getLogger(__name__)
+
+INTENT_WHITELIST = (
+    "CAMPUS_RAG",
+    "SERVICE_GUIDE",
+    "HYBRID",
+    "GENERAL",
+    "OUT_OF_SCOPE_PRIVATE",
+)
+
+# 校园专属事实关键词（命中 → 免 LLM 快速通道）
+CAMPUS_KEYWORDS = (
+    "学生证", "校园卡", "一卡通", "饭卡", "教务", "教务处", "选课", "退课", "补选", "抢课",
+    "成绩单", "学分", "绩点", "gpa",
+    "奖学金", "助学金", "助学贷款", "勤工俭学", "评优", "评奖",
+    "宿舍", "寝室", "住宿", "调宿", "断电", "热水",
+    "食堂", "图书馆", "借书", "自习室", "占座",
+    "学籍", "休学", "复学", "转专业", "降级", "退学", "毕业", "结业", "学位", "开题", "答辩",
+    "实习", "实践学分", "保研", "考研", "四六级", "英语四级", "英语六级", "计算机等级",
+    "请假", "销假", "报修", "盖章", "证明", "档案", "户口",
+    "缴费", "学费", "住宿费", "网费", "电费", "医保", "体检", "校医院", "报销",
+    "社团", "学生会", "竞赛", "校历", "开学", "放假", "寒暑假", "考试安排", "补考", "重修",
+    "云南财经大学", "ynufe", "呈贡校区", "龙泉校区",
+)
+
+# 办事流程类提示词（与校园关键词同时命中 → SERVICE_GUIDE）
+GUIDE_HINTS = (
+    "怎么办", "怎么办理", "如何办理", "如何申请", "怎么申请", "办理流程", "流程", "手续",
+    "材料", "去哪", "在哪里办", "在哪办", "找谁", "需要什么", "怎么开", "如何开",
+)
+
+# 个人实时数据（需对接校内私有业务库）特征 → OUT_OF_SCOPE_PRIVATE 确定性拦截
+PRIVATE_HINTS = (
+    "我的成绩", "我的绩点", "我的课表", "我的档案", "我的学籍", "我的奖学金",
+    "一卡通余额", "饭卡余额", "卡内余额", "我的余额", "查成绩", "查余额",
+    "我的钱包", "到账了吗", "我的教务密码", "查我的",
+)
+
+
+@dataclass
+class IntentDecision:
+    """意图路由结果：intent_type ∈ 五类白名单；rewritten_query 为补全指代后的检索词。"""
+
+    intent_type: str
+    rewritten_query: str
+
+
+def quick_route(content: str) -> str | None:
+    """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
+    haystack = content.strip().lower()
+    if any(k in haystack for k in PRIVATE_HINTS):
+        return "OUT_OF_SCOPE_PRIVATE"
+    campus_hit = any(k in haystack for k in CAMPUS_KEYWORDS)
+    if campus_hit and any(h in haystack for h in GUIDE_HINTS):
+        return "SERVICE_GUIDE"
+    if campus_hit:
+        return "CAMPUS_RAG"
+    return None
+
+
+async def route_intent(
+    *,
+    gateway: LLMGateway,
+    history: list,
+    content: str,
+    guide_context=None,
+) -> IntentDecision:
+    """结合最近 4 轮上下文路由意图：优先关键词快速通道，未命中走轻量 LLM 分类。"""
+    quick = quick_route(content)
+    if quick is not None:
+        return IntentDecision(intent_type=quick, rewritten_query=content)
+
+    prompt_parts: list[str] = []
+    history_block = _build_history_block(history)
+    if history_block:
+        prompt_parts.append(history_block)
+    if guide_context is not None:
+        prompt_parts.append(
+            f"用户正在查看办事指南《{guide_context.title}》，当前问题与该指南直接相关。"
+        )
+    prompt_parts.append(f"当前用户问题：{content}")
+
+    try:
+        result = await gateway.chat_completion(
+            messages=[
+                {"role": "system", "content": INTENT_SYSTEM_PROMPT},
+                {"role": "user", "content": "\n".join(prompt_parts)},
+            ],
+            temperature=0.0,
+            max_tokens=200,
+            usage_type="INTENT_ROUTER",
+        )
+        decision = _parse_intent_output(result.content, fallback_query=content)
+        if decision is not None:
+            return decision
+    except Exception:
+        logger.warning("意图路由 LLM 分类失败，回退 GENERAL", exc_info=True)
+    return IntentDecision(intent_type="GENERAL", rewritten_query=content)
+
+
+def _build_history_block(history: list) -> str:
+    """最近 4 轮对话摘要块（每条截断 200 字，防止意图分类 prompt 膨胀）。"""
+    if not history:
+        return ""
+    lines = ["以下是最近的对话记录（仅用于理解上下文与指代）："]
+    for message in history:
+        role = "用户" if message.role == "user" else "助手"
+        lines.append(f"{role}：{message.content[:200]}")
+    return "\n".join(lines)
+
+
+def _parse_intent_output(raw: str, *, fallback_query: str) -> IntentDecision | None:
+    """容错解析模型 JSON 输出：intent 必须在白名单内，rewritten_query 缺省回退原句。"""
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if match is None:
+        return None
+    try:
+        payload = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    intent = str(payload.get("intent", "")).strip().upper()
+    if intent not in INTENT_WHITELIST:
+        return None
+    rewritten = str(payload.get("rewritten_query") or "").strip() or fallback_query
+    return IntentDecision(intent_type=intent, rewritten_query=rewritten)

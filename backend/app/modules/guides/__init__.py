@@ -1,0 +1,1 @@
+"""FAQ 与办事指南模块（师生只读端点与管理端全量 CRUD、上下架）。路由装配见 router.py 与 admin_router.py。"""

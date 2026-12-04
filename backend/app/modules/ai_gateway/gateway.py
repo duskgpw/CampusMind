@@ -1,0 +1,525 @@
+"""LLM 网关（design.md C-LLM-GATEWAY@1）。
+
+统一封装 OpenAI 兼容协议的模型调用与主备容灾：
+- Chat：首包（建立连接到收到响应头）8s 超时；HTTP 429/5xx、连接错误、超时且尚未向
+  调用方吐出任何正文时，写一条 FAILED 流水后切 BACKUP 重试一次；流中途断开或卡死
+  抛 AiProviderUnavailableError（不自动重试，避免正文拼接错乱）。主备均失败抛
+  AiProviderUnavailableError。
+- 每次上游尝试（成功/切换/失败）在调用方事务内写一条 ai_usage_logs（INSERT+flush、
+  不自行 commit，由 T9/T10 调用方统一提交）；上游未返回用量时以 tiktoken 本地兜底
+  测算；error_detail 仅含异常分类摘要，严禁写入任何对话正文。
+- Embedding：按 settings.EMBEDDING_BATCH_SIZE 分批调用，请求体显式携带
+  dimensions=settings.EMBEDDING_DIM 与 encoding_format="float"，返回顺序与输入一一
+  对应，多次分批合计写一条 EMBEDDING 流水（Embedding 不做主备切换，由 T9 的 ARQ
+  失败重试兜底）。
+"""
+
+import asyncio
+import json
+import math
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import AsyncIterator
+from zoneinfo import ZoneInfo
+
+import httpx
+import tiktoken
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.common.exceptions import AiProviderUnavailableError
+from app.core.config import settings
+from app.core.security import decrypt_api_key
+from app.models import AiModelConfig, AiUsageLog
+
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+# 契约（R7）：主模型"首包"超时上限
+FIRST_PACKET_TIMEOUT_SECONDS = 8.0
+# 每次调用最多尝试 PRIMARY + BACKUP 各一次
+_MAX_ATTEMPTS = 2
+
+
+class _StreamInterruptedError(Exception):
+    """内部标记：流式响应已开始后中断/卡死，不可自动重试。"""
+
+
+@dataclass
+class LLMResult:
+    content: str
+    model_name: str
+    is_fallback: bool
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    config_id: str
+
+
+@dataclass
+class StreamChunk:
+    delta: str | None = None        # 增量文本
+    finished: bool = False          # True 时 result 必非 None
+    result: LLMResult | None = None
+
+
+class LLMGateway:
+    def __init__(
+        self,
+        session: AsyncSession,
+        tenant_id: str,
+        *,
+        user_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> None:
+        # user_id/conversation_id 为契约签名的可选扩展，仅用于 ai_usage_logs 记账归属：
+        # C-QUOTA-SVC@1 配额计数按 user_id 统计，缺省 None（后台 Embedding 任务可不传）
+        self._session = session
+        self._tenant_id = tenant_id
+        self._user_id = user_id
+        self._conversation_id = conversation_id
+        self._encoder = None
+
+    # ---------- 公开接口 ----------
+
+    async def chat_completion(
+        self,
+        *,
+        messages: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        model_type: str = "CHAT",
+        usage_type: str | None = None,
+    ) -> LLMResult:
+        configs = await self._load_configs(model_type)
+        if not configs:
+            raise AiProviderUnavailableError("当前租户尚未配置可用的 AI 模型，请联系管理员")
+        log_type = usage_type or model_type
+        for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
+            is_fallback = attempt > 0
+            start = time.perf_counter()
+            try:
+                content, usage = await self._request_chat(config, messages, temperature, max_tokens)
+            except Exception as exc:
+                await self._log_usage(
+                    config=config,
+                    usage_type=log_type,
+                    status="FAILED",
+                    is_fallback=is_fallback,
+                    error_code=self._classify_error(exc),
+                    error_detail=self._safe_detail(exc),
+                    latency_ms=self._elapsed_ms(start),
+                )
+                continue
+            prompt_tokens, completion_tokens = self._tokens_from(usage, messages, content)
+            latency_ms = self._elapsed_ms(start)
+            await self._log_usage(
+                config=config,
+                usage_type=log_type,
+                status="SUCCESS",
+                is_fallback=is_fallback,
+                latency_ms=latency_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
+            return LLMResult(
+                content=content,
+                model_name=config.model_name,
+                is_fallback=is_fallback,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                latency_ms=latency_ms,
+                config_id=str(config.id),
+            )
+        raise AiProviderUnavailableError("AI 服务暂时不可用（主备模型均调用失败），请稍后再试")
+
+    def chat_completion_stream(
+        self,
+        *,
+        messages: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        model_type: str = "CHAT",
+        usage_type: str | None = None,
+    ) -> AsyncIterator[StreamChunk]:
+        return self._chat_stream(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            model_type=model_type,
+            usage_type=usage_type or model_type,
+        )
+
+    async def create_embeddings(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        configs = await self._load_configs("EMBEDDING")
+        if not configs:
+            raise AiProviderUnavailableError("当前租户尚未配置可用的 Embedding 模型，请联系管理员")
+        config = configs[0]
+        start = time.perf_counter()
+        batch_size = max(1, settings.EMBEDDING_BATCH_SIZE)
+        batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
+        vectors: list[list[float]] = []
+        upstream_tokens = 0
+        try:
+            for batch in batches:
+                batch_vectors, prompt_tokens = await self._request_embeddings(config, batch)
+                if len(batch_vectors) != len(batch):
+                    raise AiProviderUnavailableError("Embedding 服务返回向量数量与输入不一致")
+                vectors.extend(batch_vectors)
+                upstream_tokens += prompt_tokens
+            total_prompt = upstream_tokens or sum(self._count_tokens(t) for t in texts)
+            await self._log_usage(
+                config=config,
+                usage_type="EMBEDDING",
+                status="SUCCESS",
+                latency_ms=self._elapsed_ms(start),
+                prompt_tokens=total_prompt,
+            )
+            return vectors
+        except Exception as exc:
+            # 多批合计一条流水：任一批失败即整体失败，仅记一条 FAILED
+            await self._log_usage(
+                config=config,
+                usage_type="EMBEDDING",
+                status="FAILED",
+                error_code=self._classify_error(exc),
+                error_detail=self._safe_detail(exc),
+                latency_ms=self._elapsed_ms(start),
+            )
+            raise AiProviderUnavailableError("Embedding 服务调用失败，请稍后重试") from exc
+
+    # ---------- 流式内部实现 ----------
+
+    async def _chat_stream(
+        self,
+        *,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int | None,
+        model_type: str,
+        usage_type: str,
+    ) -> AsyncIterator[StreamChunk]:
+        configs = await self._load_configs(model_type)
+        if not configs:
+            raise AiProviderUnavailableError("当前租户尚未配置可用的 AI 模型，请联系管理员")
+        for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
+            is_fallback = attempt > 0
+            start = time.perf_counter()
+            chunks: list[str] = []
+            upstream_usage: dict | None = None
+            yielded_any = False
+            try:
+                aiter = self._iter_stream_deltas(config, messages, temperature, max_tokens)
+                chunk_timeout = self._upstream_read_timeout(config)
+                while True:
+                    try:
+                        delta, usage = await asyncio.wait_for(
+                            aiter.__anext__(), timeout=chunk_timeout
+                        )
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError as exc:
+                        raise _StreamInterruptedError("stream chunk wait timeout") from exc
+                    if usage:
+                        upstream_usage = usage
+                    if delta:
+                        chunks.append(delta)
+                        yielded_any = True
+                        yield StreamChunk(delta=delta)
+            except Exception as exc:
+                # 已吐出正文后任何异常都视同流中断；未吐正文才允许切 BACKUP
+                interrupted = isinstance(exc, _StreamInterruptedError) or yielded_any
+                await self._log_usage(
+                    config=config,
+                    usage_type=usage_type,
+                    status="FAILED",
+                    is_fallback=is_fallback,
+                    error_code="STREAM_BROKEN" if interrupted else self._classify_error(exc),
+                    error_detail=self._safe_detail(exc),
+                    latency_ms=self._elapsed_ms(start),
+                )
+                if interrupted:
+                    raise AiProviderUnavailableError("AI 流式响应中断，请重新发送消息") from exc
+                continue
+            content = "".join(chunks)
+            prompt_tokens, completion_tokens = self._tokens_from(upstream_usage, messages, content)
+            latency_ms = self._elapsed_ms(start)
+            await self._log_usage(
+                config=config,
+                usage_type=usage_type,
+                status="SUCCESS",
+                is_fallback=is_fallback,
+                latency_ms=latency_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
+            yield StreamChunk(
+                finished=True,
+                result=LLMResult(
+                    content=content,
+                    model_name=config.model_name,
+                    is_fallback=is_fallback,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=latency_ms,
+                    config_id=str(config.id),
+                ),
+            )
+            return
+        raise AiProviderUnavailableError("AI 服务暂时不可用（主备模型均调用失败），请稍后再试")
+
+    async def _iter_stream_deltas(
+        self,
+        config: AiModelConfig,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int | None,
+    ) -> AsyncIterator[tuple[str, dict | None]]:
+        url = config.base_url.rstrip("/") + "/chat/completions"
+        payload = self._chat_payload(config, messages, temperature, max_tokens, stream=True)
+        async with httpx.AsyncClient() as client:
+            request = client.build_request(
+                "POST",
+                url,
+                json=payload,
+                headers=self._headers(config),
+                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+            )
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = raw_line.strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[len("data:") :].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    usage = obj.get("usage")
+                    delta_content = ""
+                    choices = obj.get("choices") or []
+                    if choices:
+                        delta = choices[0].get("delta") or {}
+                        delta_content = delta.get("content") or ""
+                    if delta_content or usage:
+                        yield delta_content, usage
+            finally:
+                await response.aclose()
+
+    # ---------- 非流式内部实现 ----------
+
+    async def _request_chat(
+        self,
+        config: AiModelConfig,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int | None,
+    ) -> tuple[str, dict | None]:
+        url = config.base_url.rstrip("/") + "/chat/completions"
+        payload = self._chat_payload(config, messages, temperature, max_tokens, stream=False)
+        async with httpx.AsyncClient() as client:
+            request = client.build_request(
+                "POST",
+                url,
+                json=payload,
+                headers=self._headers(config),
+                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+            )
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                # 首包（响应头）8s；响应头到达后按配置的总超时放宽读取
+                body = await asyncio.wait_for(
+                    response.aread(), timeout=self._upstream_read_timeout(config)
+                )
+            finally:
+                await response.aclose()
+        data = json.loads(body)
+        choices = data.get("choices") or []
+        content = ""
+        if choices:
+            content = (choices[0].get("message") or {}).get("content") or ""
+        return content, data.get("usage")
+
+    async def _request_embeddings(
+        self, config: AiModelConfig, batch: list[str]
+    ) -> tuple[list[list[float]], int]:
+        url = config.base_url.rstrip("/") + "/embeddings"
+        payload = {
+            "model": config.model_name,
+            "input": batch,
+            "dimensions": settings.EMBEDDING_DIM,
+            "encoding_format": "float",
+        }
+        async with httpx.AsyncClient() as client:
+            request = client.build_request(
+                "POST",
+                url,
+                json=payload,
+                headers=self._headers(config),
+                timeout=httpx.Timeout(FIRST_PACKET_TIMEOUT_SECONDS),
+            )
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                body = await asyncio.wait_for(
+                    response.aread(), timeout=self._upstream_read_timeout(config)
+                )
+            finally:
+                await response.aclose()
+        data = json.loads(body)
+        items = sorted(data.get("data") or [], key=lambda item: item.get("index", 0))
+        vectors = [list(item["embedding"]) for item in items]
+        usage = data.get("usage") or {}
+        return vectors, int(usage.get("prompt_tokens") or 0)
+
+    # ---------- 公共辅助 ----------
+
+    def _headers(self, config: AiModelConfig) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {decrypt_api_key(config.encrypted_api_key)}",
+            "Content-Type": "application/json",
+        }
+
+    def _chat_payload(
+        self,
+        config: AiModelConfig,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int | None,
+        *,
+        stream: bool,
+    ) -> dict:
+        payload: dict = {"model": config.model_name, "messages": messages, "stream": stream}
+        temp = temperature if temperature is not None else config.temperature
+        if temp is not None:
+            payload["temperature"] = float(temp)
+        max_out = max_tokens if max_tokens is not None else config.max_tokens
+        if max_out:
+            payload["max_tokens"] = int(max_out)
+        return payload
+
+    def _upstream_read_timeout(self, config: AiModelConfig) -> float:
+        return float(config.timeout_seconds or 30)
+
+    async def _load_configs(self, model_type: str) -> list[AiModelConfig]:
+        rows = (
+            (
+                await self._session.execute(
+                    select(AiModelConfig).where(
+                        AiModelConfig.tenant_id == self._tenant_id,
+                        AiModelConfig.model_type == model_type,
+                        AiModelConfig.priority_role.in_(("PRIMARY", "BACKUP")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return sorted(rows, key=lambda c: 0 if c.priority_role == "PRIMARY" else 1)
+
+    def _tokens_from(
+        self, usage: dict | None, messages: list[dict], completion_text: str
+    ) -> tuple[int, int]:
+        if usage:
+            return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+        prompt = sum(self._count_tokens(str(m.get("content") or "")) for m in messages)
+        return prompt, self._count_tokens(completion_text)
+
+    def _count_tokens(self, text: str) -> int:
+        if self._encoder is None:
+            try:
+                self._encoder = tiktoken.get_encoding("cl100k_base")
+            except Exception:
+                self._encoder = False  # 编码表不可用时退化为字符数估算
+        if self._encoder:
+            try:
+                return len(self._encoder.encode(text))
+            except Exception:
+                pass
+        return max(1, math.ceil(len(text) / 2))
+
+    async def _log_usage(
+        self,
+        *,
+        config: AiModelConfig,
+        usage_type: str,
+        status: str,
+        is_fallback: bool = False,
+        error_code: str | None = None,
+        error_detail: str | None = None,
+        latency_ms: int = 0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+    ) -> None:
+        cost = (
+            Decimal(str(config.input_price_per_1k or 0)) * Decimal(prompt_tokens)
+            + Decimal(str(config.output_price_per_1k or 0)) * Decimal(completion_tokens)
+        ) / Decimal(1000)
+        self._session.add(
+            AiUsageLog(
+                tenant_id=self._tenant_id,
+                user_id=self._user_id,
+                conversation_id=self._conversation_id,
+                usage_date=datetime.now(SHANGHAI_TZ).date(),
+                usage_type=usage_type,
+                provider=config.provider,
+                model_name=config.model_name,
+                is_fallback=is_fallback,
+                status=status,
+                error_code=error_code,
+                error_detail=error_detail,
+                latency_ms=int(latency_ms),
+                prompt_tokens=int(prompt_tokens),
+                completion_tokens=int(completion_tokens),
+                total_tokens=int(prompt_tokens) + int(completion_tokens),
+                estimated_cost=cost.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP),
+            )
+        )
+        await self._session.flush()
+
+    @staticmethod
+    def _classify_error(exc: Exception) -> str:
+        if isinstance(exc, _StreamInterruptedError):
+            return "STREAM_BROKEN"
+        if isinstance(exc, json.JSONDecodeError):
+            return "UPSTREAM_ERROR"
+        if isinstance(exc, httpx.HTTPStatusError):
+            status_code = exc.response.status_code
+            if status_code == 429:
+                return "RATE_LIMIT_429"
+            if status_code in (401, 403):
+                return "AUTH_ERROR"
+            if status_code >= 500:
+                return "SERVER_ERROR_5XX"
+            return f"HTTP_{status_code}"
+        if isinstance(exc, httpx.ConnectTimeout):
+            return "CONNECT_TIMEOUT"
+        if isinstance(exc, httpx.ConnectError):
+            return "CONNECT_ERROR"
+        if isinstance(exc, httpx.TimeoutException):
+            return "TIMEOUT"
+        if isinstance(exc, httpx.HTTPError):
+            return "NETWORK_ERROR"
+        if isinstance(exc, ValueError):
+            return "KEY_DECRYPT_ERROR"
+        return "UPSTREAM_ERROR"
+
+    @staticmethod
+    def _safe_detail(exc: Exception) -> str:
+        # 脱敏摘要：仅异常类型与状态码，不含请求/响应体（严禁写入对话正文）
+        if isinstance(exc, httpx.HTTPStatusError):
+            text = f"{type(exc).__name__} HTTP {exc.response.status_code}"
+        else:
+            text = f"{type(exc).__name__}: {exc}"
+        return text[:500]
+
+    @staticmethod
+    def _elapsed_ms(start: float) -> int:
+        return int((time.perf_counter() - start) * 1000)

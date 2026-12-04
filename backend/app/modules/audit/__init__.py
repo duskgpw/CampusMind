@@ -1,0 +1,1 @@
+"""审计模块（design.md C-SECURITY@1）。服务实现见 service.py。"""

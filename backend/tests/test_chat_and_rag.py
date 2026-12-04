@@ -1,0 +1,198 @@
+"""对话与 RAG 测试（R11）：SSE 五帧顺序、无依据拒答、隐私意图拦截、上下文改写、越权隔离。"""
+
+import json
+
+import pytest
+
+from app.modules.knowledge.tasks import process_document
+from tests.conftest import (
+    admin_headers,
+    login_headers,
+    register_user,
+    seed_quota_policy,
+    upload_knowledge_document,
+)
+
+pytestmark = pytest.mark.anyio
+
+KB_TEXT = (
+    "学生证补办流程：本人持身份证到学生处办理，填写补办申请表。"
+    "补办学生证一般需要 3 个工作日，工本费 10 元。"
+) * 3
+
+
+def parse_sse(text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in text.split("\n\n"):
+        block = block.strip()
+        if not block:
+            continue
+        event_name = None
+        data_lines = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[len("data:"):].strip())
+        payload: dict = {}
+        if data_lines:
+            try:
+                payload = json.loads("\n".join(data_lines))
+            except json.JSONDecodeError:
+                payload = {"raw": "\n".join(data_lines)}
+        events.append((event_name or "message", payload))
+    return events
+
+
+async def _student_with_conversation(client, db_session, *, email: str):
+    await seed_quota_policy(db_session, role="STUDENT")
+    await register_user(client, email)
+    headers = await login_headers(client, email)
+    resp = await client.post(
+        "/api/v1/conversations", json={"title": "测试会话"}, headers=headers
+    )
+    assert resp.status_code in (200, 201), resp.text
+    return headers, resp.json()["data"]
+
+
+async def _seed_ready_kb_document(client, db_session, mock_llm) -> None:
+    _, admin_h = await admin_headers(db_session)
+    doc = await upload_knowledge_document(
+        client, admin_h, filename="kb.txt", content=KB_TEXT.encode("utf-8")
+    )
+    await process_document({"job_try": 1}, str(doc["id"]))
+
+
+async def _delta_text(events) -> str:
+    return "".join(
+        payload.get("content", "") for name, payload in events if name == "delta"
+    )
+
+
+async def test_sse_frame_order_and_quota(client, db_session, mock_llm):
+    await _seed_ready_kb_document(client, db_session, mock_llm)
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="chat1@test.edu"
+    )
+
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/event-stream")
+
+    events = parse_sse(resp.text)
+    names = [name for name, _ in events]
+    assert names[0] == "meta"
+    assert names[-1] == "done"
+    assert names.count("delta") >= 1
+    assert "citations" in names  # 检索命中 → 引用帧下发
+    assert "error" not in names
+
+    meta_payload = events[0][1]
+    assert meta_payload.get("intent_type") in {
+        "CAMPUS_RAG",
+        "SERVICE_GUIDE",
+        "HYBRID",
+        "GENERAL",
+        "OUT_OF_SCOPE_PRIVATE",
+    }
+    assert meta_payload.get("user_message_id")
+
+    done = dict(events)["done"]
+    assert done["remaining_quota"] == 29  # STUDENT 日配额 30，首条消息成功后剩余 29
+    assert done["conversation_title"]
+    assert done["assistant_message_id"]
+    assert done["usage"]["completion_tokens"] >= 0
+
+
+async def test_no_ground_refusal_when_no_hits(client, db_session, mock_llm):
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="chat2@test.edu"
+    )
+    # 校园类问题但知识库无匹配文档 → 强制无依据拒答
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办校园卡需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    events = parse_sse(resp.text)
+    assert "暂未检索到" in _delta_text(events)
+
+
+async def test_private_data_scope_intercepted(client, db_session, mock_llm):
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="chat3@test.edu"
+    )
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "帮我查一下我的成绩单和绩点排名", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    events = parse_sse(resp.text)
+    assert mock_llm["stream"] == []  # 确定性拦截，未调用模型生成
+    assert _delta_text(events)  # 输出确定性引导话术
+
+
+async def test_context_rewrite_second_turn(client, db_session, mock_llm):
+    await _seed_ready_kb_document(client, db_session, mock_llm)
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="chat4@test.edu"
+    )
+
+    first = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "那截止时间呢？", "stream": True},
+        headers=headers,
+    )
+    assert second.status_code == 200, second.text
+
+    events = parse_sse(second.text)
+    names = [name for name, _ in events]
+    assert names[-1] == "done"
+    assert "citations" in names  # 改写后检索命中第一轮主题文档
+    queries = [text for batch in mock_llm["embeddings"] for text in batch]
+    assert queries and queries[-1] != "那截止时间呢？"  # 指代词已被上下文改写
+
+
+async def test_cross_user_conversation_access_denied(client, db_session, mock_llm):
+    _headers_a, conversation = await _student_with_conversation(
+        client, db_session, email="chatA@test.edu"
+    )
+    await register_user(client, "chatB@test.edu")
+    headers_b = await login_headers(client, "chatB@test.edu")
+
+    base = f"/api/v1/conversations/{conversation['id']}"
+    resp = await client.get(base, headers=headers_b)
+    assert resp.status_code in (403, 404)
+    resp = await client.patch(base, json={"title": "越权改名"}, headers=headers_b)
+    assert resp.status_code in (403, 404)
+    resp = await client.delete(base, headers=headers_b)
+    assert resp.status_code in (403, 404)
+
+
+async def test_stream_false_returns_envelope(client, db_session, mock_llm):
+    await _seed_ready_kb_document(client, db_session, mock_llm)
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="chat5@test.edu"
+    )
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": False},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert {"user_message", "assistant_message", "remaining_quota"} <= set(data)
+    assert data["assistant_message"]["content"]
