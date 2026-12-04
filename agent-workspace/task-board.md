@@ -1,6 +1,6 @@
 # CampusMind 任务看板（task-board.md）
 
-- 更新：2026-12-04（阶段 1 验收通过；阶段 2 架构冻结与 Git v0.1 基线完成，待项目负责人验收）
+- 更新：2026-12-05（阶段 2/3 验收通过；RFC-001/002 生效；阶段 4 module-02 启动）
 - **审查门禁（V1.1 生效）**：自阶段 3 起每个 CM-* 模块任务完成后，必须先通过「Antigravity 独立审查 → CodeArts 修复 → Antigravity 复测」并由项目负责人验收，才可标记完成；审查记录存 `docs/quality-audit/module-NN/`。
 - 状态：`✅ 已完成` / `🔄 进行中` / `⬜ 待启动` / `⛔ 阻塞`
 
@@ -17,7 +17,7 @@
 | S1-07 规划后续架构设计任务 | 主控 | ✅ | 开发任务清单 §3（S2-01~S2-06） |
 | S1-08 建立证据记录机制 | 主控 | ✅ | evidence/01-requirements/02_证据记录机制.md + evidence 十目录 |
 
-## 阶段 2：架构设计与项目初始化（已交付，待验收）
+## 阶段 2：架构设计与项目初始化（已验收通过 2026-12-05）
 
 | 任务 | 负责人 | 状态 | 交付物 |
 |---|---|---|---|
@@ -29,17 +29,24 @@
 | S2-06 部署架构与技术决策记录 | 测试部署 Agent（主控审核） | ✅ | docs/architecture/04_部署架构与ADR.md（ADR-007 升级 + ADR-011/012） |
 | CM-INIT-001 项目初始化与 Git 基线 | 后端+前端 | ✅ | Git 仓库初始化 + 5 次提交 + 标签 v0.1（证据：evidence/06-git-history） |
 
-## 阶段 3：用户系统与前后端基础（开发完成，待独立审查 + 环境补测）
+## 阶段 3：用户系统与前后端基础（已验收通过 2026-12-05，v0.2.4）
 
 | 任务 | 负责人 | 状态 | 说明 |
 |---|---|---|---|
 | CM-INFRA-001 数据库补齐至 18 表 + Agent 种子 | 后端 B3 | ✅ | 487f2de（agent_registry/agent_run_logs/0002 迁移/五类种子） |
 | CM-INFRA-002 安全底座契约验收 | 后端 B2 | ✅ | 10/10 核验，5 项修补（含 InvalidHashError、claims 校验） |
 | CM-INFRA-003 前端底座契约验收 | 前端 D2 | ✅ | 9/9 核验，SSE CRLF 兼容 + 可选字段 |
-| CM-CORE-001 认证/用户/审计 API 验收 | 后端 B2 | ✅ | **P0 启动阻断已修复**（admin_router 装饰器）；末位管理员/防枚举 |
+| CM-CORE-001 认证/用户/审计 API 验收 | 后端 B2 | ✅ | P0 启动阻断已修复；末位管理员/防枚举 |
 | CM-CORE-002 认证用户页面验收 | 前端 D2 | ✅ | 额度可空对齐、isError 提示、fetchMe catch |
-| S3-04 模块自测 | 测试 E2 | ✅ | 语法 102 文件 0 错误；运行时验证因环境阻塞延期（如实记录） |
-| **module-01 独立审查** | Antigravity（项目负责人组织） | ⏳ | 开发总结：docs/quality-audit/module-01/development-summary.md |
+| S3-04 模块自测 | 测试 E2 | ✅ | 语法 102 文件 0 错误 |
+| module-01 独立审查（初审+复测） | Antigravity | ✅ | `retest-report.md` 通过（23 passed / tsc 0 / vite build 0 / 浏览器 6 步全过；NEW-P2-01 Toast 转入阶段 4 修复） |
 
-> 环境限制：Docker daemon 未运行、PyPI/npm 网络受限 → pytest/tsc 未能执行；运行时验收（A-01/A-02/A-03）顺延至环境具备或阶段 7 集中测试。
-| P1 弹性（CM-EXT-001） | 1 | ⬜（不阻塞） |
+## 阶段 4：校园业务模块（module-02，进行中）
+
+| 任务 | 负责人 | 状态 | 说明 |
+|---|---|---|---|
+| S4-01 notices/guides（CM-BIZ-001） | 后端 Agent | 🔄 | 批次 B 4 文件接管、`get_published` 去 commit、RFC-001/002、AI 只读查询 |
+| S4-02 tickets（CM-BIZ-002） | 后端 Agent | 🔄 | 事务/RBAC/状态机核验 |
+| S4-03 前端（CM-BIZ-003/004） | 前端 Agent | 🔄 | NEW-P2-01 Toast 修复 + 页面契约核验 |
+| S4-04 语料台账 + 纯净 Commit 实跑 | 测试部署 Agent | 🔄 | campus-data/README + pytest/tsc/vite |
+| P1 弹性（CM-EXT-001） | — | ⬜（不阻塞） | 教师申请审核/用量看板/教学模板 |

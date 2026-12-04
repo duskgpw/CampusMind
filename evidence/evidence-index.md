@@ -30,4 +30,5 @@
 | EV-0024 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/initial-audit-report.md` + `docs/quality-audit/stage-02/initial-audit-report.md`（Antigravity 初审：不通过，P0×3/P1×6/P2×4） | module-01 / 阶段2 | 项目负责人侧 Antigravity | 已归档 |
 | EV-0025 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/fix-record.md`（P0-P2 收口修复记录） | module-01 | 主控 Agent | 已归档 |
 | EV-0026 | 2026-12-05 | GIT | Commit `8477370`（批次 A：44 文件，阶段2/3 修复专属；`git show --stat` 零混入批次 B） | 阶段2/3 修复 | 主控 Agent | 已归档 |
-| EV-0027 | 2026-12-05 | REQ | `01 项目需求与PRD/05_阶段4开发计划_DiffFirst.md`（Diff-First 计划，RFC-001/002 待顾问审） | 阶段4 计划 | 主控 Agent | 待技术战略顾问审查 |
+| EV-0027 | 2026-12-05 | REQ | `01 项目需求与PRD/05_阶段4开发计划_DiffFirst.md`（Diff-First 计划，RFC-001/002 待顾问审） | 阶段4 计划 | 主控 Agent | 已批准并修订（CM-DIR-002） |
+| EV-0028 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/retest-report.md` + `docs/quality-audit/module-01/screenshots/`（Antigravity 第二轮复测：**通过**） | module-01 / 阶段3 | 项目负责人侧 Antigravity | 已归档（阶段3门禁关闭） |
