@@ -1,0 +1,141 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 三态主题（light / dark / system）CSS Variables 基座。
+ * - .dark class 由 index.html 防闪烁脚本与 T12 的 useTheme hook 维护；
+ * - system 态通过 matchMedia 监听后落到 .dark class，样式层面只认 class；
+ * - 值均为 HSL 三元组（无 hsl() 包裹），经 tailwind.config.ts 以 hsl(var(--x)) 消费。
+ * 主题变量完善由 T12 承接。
+ */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 46.1%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 90%;
+    --ring: 240 5.9% 10%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 10% 3.9%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 10% 3.9%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 240 5.9% 10%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 64.9%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 3.7% 15.9%;
+    --input: 240 3.7% 15.9%;
+    --ring: 240 4.9% 83.9%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      Roboto,
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Microsoft YaHei',
+      sans-serif;
+  }
+}
+
+/* SafeMarkdown 渲染容器的基础排版（未引入 typography 插件，手写最小样式） */
+@layer components {
+  .markdown-body {
+    @apply break-words text-sm leading-relaxed;
+  }
+  .markdown-body > :first-child {
+    margin-top: 0;
+  }
+  .markdown-body > :last-child {
+    margin-bottom: 0;
+  }
+  .markdown-body h1 {
+    @apply mb-2 mt-4 text-xl font-semibold;
+  }
+  .markdown-body h2 {
+    @apply mb-2 mt-4 text-lg font-semibold;
+  }
+  .markdown-body h3 {
+    @apply mb-2 mt-3 text-base font-semibold;
+  }
+  .markdown-body h4 {
+    @apply mb-1.5 mt-3 text-sm font-semibold;
+  }
+  .markdown-body p {
+    @apply my-2;
+  }
+  .markdown-body ul {
+    @apply my-2 list-disc space-y-1 pl-6;
+  }
+  .markdown-body ol {
+    @apply my-2 list-decimal space-y-1 pl-6;
+  }
+  .markdown-body li > ul,
+  .markdown-body li > ol {
+    @apply my-1;
+  }
+  .markdown-body a {
+    @apply font-medium text-primary underline underline-offset-4;
+  }
+  .markdown-body blockquote {
+    @apply my-2 border-l-2 border-border pl-3 text-muted-foreground;
+  }
+  .markdown-body hr {
+    @apply my-3 border-border;
+  }
+  .markdown-body code:not(pre code) {
+    @apply rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em];
+  }
+  .markdown-body pre {
+    @apply my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-[0.85em] leading-relaxed;
+  }
+  .markdown-body table {
+    @apply my-2 w-full border-collapse text-sm;
+  }
+  .markdown-body th {
+    @apply border border-border bg-muted/50 px-2 py-1 text-left font-medium;
+  }
+  .markdown-body td {
+    @apply border border-border px-2 py-1 align-top;
+  }
+  .markdown-body img {
+    @apply my-2 max-w-full rounded-md;
+  }
+}

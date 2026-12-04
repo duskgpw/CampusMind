@@ -1,0 +1,111 @@
+import { useCallback, useRef, useState } from 'react';
+import { streamSSE, type SSEDone, type SSEError, type SSEMeta } from '@/api/sse';
+import type { Citation } from '@/types';
+
+export type ChatPhase = 'idle' | 'streaming';
+
+/** 流式进行中的助手回复(打字机渲染数据源) */
+export interface StreamingAssistant {
+  content: string;
+  citations: Citation[];
+  meta: SSEMeta | null;
+}
+
+/**
+ * 单轮发送结果(定稿所需数据全部内聚在 outcome 中,页面无需回读 state):
+ * - done:正常完成,content/citations 为完整回答
+ * - error:后端 SSE error 帧(如主备全失败),不消耗额度
+ * - interrupted:用户主动停止或流异常关闭,content 为已生成的部分内容
+ */
+export type SendOutcome =
+  | { status: 'done'; done: SSEDone; meta: SSEMeta | null; content: string; citations: Citation[] }
+  | { status: 'error'; error: SSEError; meta: SSEMeta | null }
+  | { status: 'interrupted'; meta: SSEMeta | null; content: string; citations: Citation[] };
+
+export interface SendOptions {
+  conversationId: string;
+  content: string;
+  guideContextId?: string | null;
+}
+
+/**
+ * 对话流状态机:基于 api/sse.ts 封装 meta→citations→delta*→done|error 五类事件帧,
+ * 管理流式阶段的增量文本、引用与阶段状态;支持用户主动中断(AbortController)。
+ */
+export function useSSEChat() {
+  const [phase, setPhase] = useState<ChatPhase>('idle');
+  const [streaming, setStreaming] = useState<StreamingAssistant | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  /** 中断当前流(后端会持久化已生成的部分内容) */
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
+  /** 定稿后清理流式过渡态,由页面在消费完 outcome 后调用 */
+  const reset = useCallback(() => {
+    setPhase('idle');
+    setStreaming(null);
+  }, []);
+
+  const send = useCallback(async (opts: SendOptions): Promise<SendOutcome> => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setPhase('streaming');
+    setStreaming({ content: '', citations: [], meta: null });
+
+    let meta: SSEMeta | null = null;
+    let content = '';
+    const citations: Citation[] = [];
+    let doneData: SSEDone | null = null;
+    let errorData: SSEError | null = null;
+
+    try {
+      await streamSSE(
+        `/api/v1/conversations/${opts.conversationId}/messages`,
+        { content: opts.content, stream: true, guide_context_id: opts.guideContextId ?? null },
+        {
+          onMeta: (m) => {
+            meta = m;
+            setStreaming((s) => (s ? { ...s, meta: m } : s));
+          },
+          onCitations: (cs) => {
+            citations.push(...cs);
+            setStreaming((s) => (s ? { ...s, citations: [...citations] } : s));
+          },
+          onDelta: (delta) => {
+            content += delta;
+            setStreaming((s) => (s ? { ...s, content } : s));
+          },
+          onDone: (d) => {
+            doneData = d;
+          },
+          onError: (e) => {
+            errorData = e;
+          },
+        },
+        { signal: controller.signal },
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return { status: 'interrupted', meta, content, citations: [...citations] };
+      }
+      // HTTP 层异常(429 配额/限流、403 越权等):清空过渡态后向上抛,由页面 toast 处理
+      setPhase('idle');
+      setStreaming(null);
+      throw err;
+    } finally {
+      abortRef.current = null;
+      setPhase('idle');
+    }
+
+    if (errorData) return { status: 'error', error: errorData, meta };
+    if (doneData) return { status: 'done', done: doneData, meta, content, citations };
+    // 流关闭但既无 done 也无 error 帧(如连接中断):按中断处理
+    return { status: 'interrupted', meta, content, citations: [...citations] };
+  }, []);
+
+  return { phase, streaming, send, stop, reset };
+}

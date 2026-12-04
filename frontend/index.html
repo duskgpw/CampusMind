@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CampusMind</title>
+    <script>
+      // 主题防闪烁：在 CSS 应用前同步主题到 <html>，避免深色主题刷新时白屏闪烁。
+      // 主题键 cm_theme（light|dark|system）由 T12 的 useTheme hook 接管维护，此脚本仅需保持读取逻辑一致。
+      (function () {
+        try {
+          var stored = localStorage.getItem('cm_theme');
+          var theme = stored === 'light' || stored === 'dark' ? stored : 'system';
+          var dark =
+            theme === 'dark' ||
+            (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (e) {
+          /* localStorage 不可用时保持默认浅色主题 */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
