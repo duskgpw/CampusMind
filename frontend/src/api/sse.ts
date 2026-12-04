@@ -1,14 +1,17 @@
 import { API_BASE_URL, ApiError, getToken } from '@/api/client';
 import type { Citation } from '@/types';
 
-/** meta 帧（API_SPECIFICATION.md §4.2） */
+const FRAME_SEPARATOR = /\r?\n\r?\n/;
+
+/** meta 帧（API_SPECIFICATION.md §4.2；stage/agents 为 api-contract 约定的向后兼容可选字段） */
 export interface SSEMeta {
   user_message_id: string;
   intent_type: string;
-  stage: string;
+  stage?: string;
+  agents?: string[];
 }
 
-/** done 帧 */
+/** done 帧（agents_involved 为 api-contract 约定的向后兼容可选字段） */
 export interface SSEDone {
   assistant_message_id: string;
   conversation_title: string;
@@ -16,6 +19,7 @@ export interface SSEDone {
   is_fallback: boolean;
   usage?: { prompt_tokens: number; completion_tokens: number };
   remaining_quota: number | null;
+  agents_involved?: string[];
 }
 
 /** error 帧 */
@@ -123,10 +127,11 @@ export async function streamSSE(
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const frame = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
+      // 帧分隔符兼容 LF 与 CRLF（sse-starlette 默认输出 \r\n）
+      let sep: RegExpExecArray | null;
+      while ((sep = FRAME_SEPARATOR.exec(buffer)) !== null) {
+        const frame = buffer.slice(0, sep.index);
+        buffer = buffer.slice(sep.index + sep[0].length);
         if (frame.trim()) dispatch(frame);
       }
     }

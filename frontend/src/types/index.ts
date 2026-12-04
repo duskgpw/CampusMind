@@ -14,11 +14,11 @@ export type NoticeStatus = 'PUBLISHED' | 'OFFLINE';
 
 export type RequestStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'REJECTED';
 
-/** GET /users/me 内嵌的当日额度摘要 */
+/** GET /users/me 内嵌的当日额度摘要（不限额度时 limit/remaining 为 null） */
 export interface MeQuota {
-  limit: number;
+  limit: number | null;
   used: number;
-  remaining: number;
+  remaining: number | null;
   is_unlimited: boolean;
 }
 

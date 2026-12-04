@@ -51,7 +51,7 @@ function formatDetail(detail: Record<string, unknown> | null | undefined): strin
 export default function AdminAuditPage() {
   const [page, setPage] = useState(1);
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError } = useQuery({
     queryKey: ['audit-logs', page],
     queryFn: () => fetchAuditLogs(page),
   });
@@ -69,6 +69,10 @@ export default function AdminAuditPage() {
 
       {isPending ? (
         <Skeleton className="h-64 w-full" />
+      ) : isError ? (
+        <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
+          审计日志加载失败，请稍后重试
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
           暂无审计记录

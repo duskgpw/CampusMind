@@ -59,7 +59,8 @@ export default function ProfilePage() {
 
   // 进入页面与关键操作后刷新（同步最新资料、must_change_password 与当日额度）
   useEffect(() => {
-    void fetchMe();
+    // 401 时 client 已清理 token 并跳转登录页，此处避免未处理的 rejection
+    void fetchMe().catch(() => undefined);
   }, [fetchMe]);
 
   useEffect(() => {
@@ -202,16 +203,22 @@ export default function ProfilePage() {
             <div className="space-y-3">
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-semibold">{quota.used}</span>
-                <span className="text-sm text-muted-foreground">/ {quota.limit} 次对话</span>
-                <Badge variant={quota.remaining > 0 ? 'secondary' : 'destructive'} className="ml-auto">
-                  剩余 {quota.remaining} 次
+                <span className="text-sm text-muted-foreground">/ {quota.limit ?? 0} 次对话</span>
+                <Badge
+                  variant={(quota.remaining ?? 0) > 0 ? 'secondary' : 'destructive'}
+                  className="ml-auto"
+                >
+                  剩余 {quota.remaining ?? 0} 次
                 </Badge>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className="h-full rounded-full bg-primary transition-all"
                   style={{
-                    width: `${Math.min(100, quota.limit > 0 ? (quota.used / quota.limit) * 100 : 0)}%`,
+                    width: `${Math.min(
+                      100,
+                      quota.limit && quota.limit > 0 ? (quota.used / quota.limit) * 100 : 0,
+                    )}%`,
                   }}
                 />
               </div>

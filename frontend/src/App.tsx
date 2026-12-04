@@ -38,7 +38,8 @@ function RequireAuth() {
   const fetchMe = useAuthStore((s) => s.fetchMe);
 
   useEffect(() => {
-    if (token && !user) void fetchMe();
+    // 401 时 client 已清理 token 并跳转登录页，此处避免未处理的 rejection
+    if (token && !user) void fetchMe().catch(() => undefined);
   }, [token, user, fetchMe]);
 
   if (!token) return <Navigate to="/login" replace />;

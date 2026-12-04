@@ -92,7 +92,7 @@ export default function AdminUsersPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError } = useQuery({
     queryKey: ['admin-users', page, roleFilter, statusFilter, keyword],
     queryFn: () =>
       fetchAdminUsers({
@@ -281,6 +281,10 @@ export default function AdminUsersPage() {
       {/* 用户表格 */}
       {isPending ? (
         <Skeleton className="h-64 w-full" />
+      ) : isError ? (
+        <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
+          用户列表加载失败，请稍后重试
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
           暂无匹配的用户
