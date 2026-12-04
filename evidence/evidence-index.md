@@ -27,3 +27,7 @@
 | EV-0021 | 2026-12-04 | TEST | `evidence/08-testing-reports/阶段3_模块自测报告.md` | S3-04 | 测试部署 Agent | 已归档（含未验证清单） |
 | EV-0022 | 2026-12-04 | CODEAUDIT | `docs/quality-audit/module-01/development-summary.md` | module-01 | 主控 Agent | 待 Antigravity 审查 |
 | EV-0023 | 2026-12-04 | GIT | 提交 487f2de（后端 14 文件）+ fdbd5a4（前端 6 文件） | 阶段3 | 主控 Agent | 已归档 |
+| EV-0024 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/initial-audit-report.md` + `docs/quality-audit/stage-02/initial-audit-report.md`（Antigravity 初审：不通过，P0×3/P1×6/P2×4） | module-01 / 阶段2 | 项目负责人侧 Antigravity | 已归档 |
+| EV-0025 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/fix-record.md`（P0-P2 收口修复记录） | module-01 | 主控 Agent | 已归档 |
+| EV-0026 | 2026-12-05 | GIT | Commit `8477370`（批次 A：44 文件，阶段2/3 修复专属；`git show --stat` 零混入批次 B） | 阶段2/3 修复 | 主控 Agent | 已归档 |
+| EV-0027 | 2026-12-05 | REQ | `01 项目需求与PRD/05_阶段4开发计划_DiffFirst.md`（Diff-First 计划，RFC-001/002 待顾问审） | 阶段4 计划 | 主控 Agent | 待技术战略顾问审查 |
