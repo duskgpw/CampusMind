@@ -1,0 +1,37 @@
+# CampusMind 生产反向代理（Caddy v2）
+# 站点域名由环境变量注入（docker-compose.prod.yml 中 SITE_DOMAIN），本地测试可设 SITE_DOMAIN=localhost
+# 挂载约定：本文件 → /etc/caddy/Caddyfile；前端构建产物 frontend/dist → /srv/frontend（只读）
+# 证书：公网域名自动经 ACME(Let's Encrypt) 签发与续期；localhost 使用内部自签 CA
+
+{$SITE_DOMAIN} {
+	# 安全响应头（HSTS 仅在 HTTPS 生效）
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# AI 对话 SSE 流式端点：flush_interval -1 关闭响应缓冲，事件帧即时直推客户端
+	# 注意：此块不启用 encode，避免压缩层对 text/event-stream 产生缓冲
+	@sse path /api/v1/conversations/*/messages
+	handle @sse {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	# 其余 API：gzip 压缩 + 常规反代
+	handle /api/* {
+		encode gzip
+		reverse_proxy api:8000
+	}
+
+	# SPA：静态资源 + 前端路由回退 index.html
+	handle {
+		encode gzip
+		try_files {path} /index.html
+		file_server
+	}
+}

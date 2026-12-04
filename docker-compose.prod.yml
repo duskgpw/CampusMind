@@ -1,0 +1,139 @@
+# CampusMind 生产环境编排（R10 / C-DOCKER@1 服务约定）
+# 与开发版 docker-compose.yml 的差异：
+#   - 无代码热载挂载；postgres/redis 仅接入 internal 网络，不映射任何公网端口
+#   - 全部服务 restart: unless-stopped；redis 开启 AOF 持久化（限流计数/黑名单/队列不因重启丢失）
+#   - caddy 终结 HTTPS 并托管前端静态产物（deploy/Caddyfile）
+# 使用：cp .env.example .env 填写密钥项 → docker compose -f docker-compose.prod.yml up -d
+name: campusmind
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: campusmind-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-campusmind}
+      # 未设置强密码时拒绝启动（fail-fast）
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-campusmind}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - backups:/backups
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-campusmind} -d ${POSTGRES_DB:-campusmind}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: campusmind-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: ./backend
+    image: campusmind-api:latest
+    container_name: campusmind-api
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    env_file: .env
+    # Caddy 方案下 api 无需对外暴露；此回环地址映射仅供 nginx 备选方案与宿主排障使用
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads:/storage/uploads
+    networks:
+      - web
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=5)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  worker:
+    build: ./backend
+    image: campusmind-api:latest
+    container_name: campusmind-worker
+    restart: unless-stopped
+    command: python -m app.worker
+    env_file: .env
+    volumes:
+      - uploads:/storage/uploads
+    networks:
+      # web：worker 需出网调用外部 LLM/Embedding 上游；internal：访问 postgres/redis
+      - web
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # worker 主进程退出即容器退出并由 restart 拉起；此处验证 Redis 队列链路连通
+      test: ["CMD-SHELL", "python -c \"import os, redis; redis.Redis.from_url(os.environ['REDIS_URL']).ping()\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: campusmind-caddy
+    restart: unless-stopped
+    # 站点域名经 .env 的 SITE_DOMAIN 注入 Caddyfile 占位符 {$SITE_DOMAIN}
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?请在 .env 中设置 SITE_DOMAIN（生产为公网域名，本地测试可为 localhost）}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend/dist:/srv/frontend:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - web
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      # 经 Caddy admin API（2019，仅容器内监听）验证配置已加载
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:2019/config/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+networks:
+  web: {}
+  internal:
+    internal: true # db/redis 所在网络与外网隔离，且不映射任何端口
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
+  backups:
+  caddy_data:
+  caddy_config:

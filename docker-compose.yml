@@ -1,0 +1,71 @@
+# CampusMind 开发环境编排（design.md C-DOCKER@1）
+# 前端不入 compose：直接 npm run dev（vite proxy 转 /api）
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: campusmind-postgres
+    environment:
+      POSTGRES_USER: campusmind
+      POSTGRES_PASSWORD: campusmind
+      POSTGRES_DB: campusmind
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campusmind -d campusmind"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: campusmind-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: ./backend
+    container_name: campusmind-api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      - ./backend:/app
+      - uploads:/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=5)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    build: ./backend
+    container_name: campusmind-worker
+    command: python -m app.worker
+    env_file: .env
+    volumes:
+      - ./backend:/app
+      - uploads:/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uploads:
