@@ -5,6 +5,7 @@
 （TTL 24h 兜底）。
 """
 
+import asyncio
 import logging
 import secrets
 import string
@@ -16,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import BadRequestError
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, next_monotonic_ns, verify_password
 from app.models import User
 from app.modules.audit.service import AuditService
 from app.modules.auth.service import validate_password_strength
@@ -47,15 +48,25 @@ async def update_own_profile(session: AsyncSession, user: User, updates: dict) -
 
 
 async def change_own_password(
-    session: AsyncSession, user: User, *, old_password: str, new_password: str
+    session: AsyncSession,
+    user: User,
+    *,
+    old_password: str,
+    new_password: str,
+    redis: Redis | None = None,
+    current_jti: str | None = None,
 ) -> None:
-    if not verify_password(old_password, user.password_hash):
+    if not await asyncio.to_thread(verify_password, old_password, user.password_hash):
         raise BadRequestError("旧密码不正确")
     validate_password_strength(new_password)
-    user.password_hash = hash_password(new_password)
+    user.password_hash = await asyncio.to_thread(hash_password, new_password)
     # 改密成功即清除管理员重置密码标记（API_SPECIFICATION.md §3.2）
     user.must_change_password = False
     await session.commit()
+    if redis is not None:
+        await _write_revocation_key(
+            redis, user.id, revoke=True, exempt_jti=current_jti
+        )
 
 
 async def build_me_response(session: AsyncSession, redis: Redis, user: User) -> MeResponse:
@@ -139,7 +150,7 @@ async def create_user_by_admin(
         display_name=display_name,
         campus_id_no=campus_id_no,
         department=department,
-        password_hash=hash_password(password),
+        password_hash=await asyncio.to_thread(hash_password, password),
         role=role,
         status="ACTIVE",
         must_change_password=False,
@@ -221,11 +232,16 @@ async def change_user_role(
 
 
 async def reset_user_password(
-    session: AsyncSession, *, actor: User, target: User, ip_address: str | None
+    session: AsyncSession,
+    *,
+    actor: User,
+    target: User,
+    ip_address: str | None,
+    redis: Redis | None = None,
 ) -> str:
     """生成高强度临时密码返回一次性明文，并置 must_change_password（API_SPECIFICATION.md §7.1）。"""
     temp_password = _generate_temp_password()
-    target.password_hash = hash_password(temp_password)
+    target.password_hash = await asyncio.to_thread(hash_password, temp_password)
     target.must_change_password = True
     await AuditService(session).log(
         actor_id=str(actor.id),
@@ -237,31 +253,40 @@ async def reset_user_password(
         ip_address=ip_address,
     )
     await session.commit()
+    if redis is not None:
+        await _write_revocation_key(redis, target.id, revoke=True)
     return temp_password
 
 
 async def _count_active_admins(session: AsyncSession, tenant_id: uuid.UUID) -> int:
-    """统计租户内 ACTIVE 管理员数量，供末位管理员保护使用。"""
-    count = (
+    """加行锁统计租户内 ACTIVE 管理员数量，防止并发自降/互禁导致活跃管理员归零。"""
+    admin_ids = (
         await session.execute(
-            select(func.count())
-            .select_from(User)
+            select(User.id)
             .where(
                 User.tenant_id == tenant_id,
                 User.role == "ADMIN",
                 User.status == "ACTIVE",
             )
+            .with_for_update()
         )
-    ).scalar_one()
-    return int(count)
+    ).scalars().all()
+    return len(admin_ids)
 
 
-async def _write_revocation_key(redis: Redis, user_id: uuid.UUID, *, revoke: bool) -> None:
-    """吊销键写于事务提交后（design.md §2.3 #7）；Redis 失败仅记日志不回滚。"""
+async def _write_revocation_key(
+    redis: Redis,
+    user_id: uuid.UUID,
+    *,
+    revoke: bool,
+    exempt_jti: str | None = None,
+) -> None:
+    """吊销键写于事务提交后（design.md §2.3 #7）；存储单调纳秒时间戳，支持重置/改角色后重新登录立即恢复。"""
     try:
         key = f"user_revoked:{user_id}"
         if revoke:
-            await redis.set(key, "1", ex=REVOCATION_TTL_SECONDS)
+            marker = f"{next_monotonic_ns()}:{exempt_jti}" if exempt_jti else str(next_monotonic_ns())
+            await redis.set(key, marker, ex=REVOCATION_TTL_SECONDS)
         else:
             await redis.delete(key)
     except Exception:

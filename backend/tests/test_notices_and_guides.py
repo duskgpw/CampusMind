@@ -131,12 +131,16 @@ async def test_faq_visibility_and_keyword_filter(client, db_session):
     await register_user(client, "stu-faq@test.edu")
     headers = await login_headers(client, "stu-faq@test.edu")
     listing = await client.get("/api/v1/faqs", headers=headers)
-    questions = [item["question"] for item in listing.json()["data"]["items"]]
+    listing_data = listing.json()["data"]
+    faq_items = listing_data["items"] if isinstance(listing_data, dict) else listing_data
+    questions = [item["question"] for item in faq_items]
     assert "如何补办学生证？" in questions
     assert "隐藏问题条目" not in questions
 
     filtered = await client.get("/api/v1/faqs?keyword=补办", headers=headers)
-    assert any("补办" in item["question"] for item in filtered.json()["data"]["items"])
+    filtered_data = filtered.json()["data"]
+    filtered_items = filtered_data["items"] if isinstance(filtered_data, dict) else filtered_data
+    assert any("补办" in item["question"] for item in filtered_items)
 
 
 async def test_guide_list_and_detail(client, db_session):

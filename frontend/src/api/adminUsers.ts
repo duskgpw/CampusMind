@@ -20,6 +20,7 @@ export interface AdminUser {
 }
 
 export interface AdminUserListParams {
+  [key: string]: unknown;
   page: number;
   page_size: number;
   role?: string;

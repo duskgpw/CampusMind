@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_tenant, get_current_user
+from app.common.deps import get_client_ip, get_current_tenant, get_current_user
 from app.common.exceptions import UnauthorizedError
 from app.common.rate_limit import enforce_rate_limit
 from app.common.schemas import Envelope
@@ -27,7 +27,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 
 def _request_id(request: Request) -> str | None:

@@ -25,8 +25,9 @@ export function QuotaBadge({ quota, className }: QuotaBadgeProps) {
   }
 
   const remaining = quota.remaining_today ?? 0;
+  const dailyLimit = quota.daily_limit ?? 0;
   const exhausted = remaining <= 0;
-  const low = !exhausted && remaining <= Math.ceil(quota.daily_limit * 0.2);
+  const low = !exhausted && dailyLimit > 0 && remaining <= Math.ceil(dailyLimit * 0.2);
 
   return (
     <Badge
@@ -38,7 +39,7 @@ export function QuotaBadge({ quota, className }: QuotaBadgeProps) {
       )}
     >
       <Zap className="h-3 w-3" />
-      {exhausted ? '今日额度已用完' : `今日剩余 ${remaining}/${quota.daily_limit}`}
+      {exhausted ? '今日额度已用完' : `今日剩余 ${remaining}/${dailyLimit}`}
     </Badge>
   );
 }

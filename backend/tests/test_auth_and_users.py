@@ -138,15 +138,42 @@ async def test_admin_reset_password_returns_temporary(client, db_session):
     )
     assert resp.status_code == 200
     data = resp.json()["data"]
-    temp_passwords = [
-        value
-        for value in (data.values() if isinstance(data, dict) else [])
-        if isinstance(value, str) and len(value) >= 8
-    ]
-    assert temp_passwords, "响应应包含一次性临时密码"
+    assert isinstance(data, dict) and isinstance(data.get("temp_password"), str)
+    assert len(data["temp_password"]) >= 8
 
     login = await client.post(
         "/api/v1/auth/login",
-        json={"email": "reset@test.edu", "password": temp_passwords[0]},
+        json={"email": "reset@test.edu", "password": data["temp_password"]},
     )
     assert login.status_code == 200
+
+
+async def test_role_change_and_reset_allow_relogin_while_revoking_old_token(client, db_session):
+    user = await insert_user(db_session, email="relogin@test.edu", role="STUDENT")
+    old_headers = await login_headers(client, "relogin@test.edu")
+    _, admin_h = await admin_headers(db_session)
+
+    # 1) 角色变更后：旧 token 立即 401，但重新登录后新 token 立即可用
+    resp = await client.patch(
+        f"/api/v1/admin/users/{user.id}/role",
+        json={"role": "TEACHER"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200
+    assert (await client.get("/api/v1/users/me", headers=old_headers)).status_code == 401
+
+    new_headers = await login_headers(client, "relogin@test.edu")
+    me_resp = await client.get("/api/v1/users/me", headers=new_headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["data"]["role"] == "TEACHER"
+
+    # 2) 管理员重置密码后：此前会话立即 401，用临时密码重新登录后立即可用
+    reset_resp = await client.post(
+        f"/api/v1/admin/users/{user.id}/reset-password", headers=admin_h
+    )
+    assert reset_resp.status_code == 200
+    temp_pw = reset_resp.json()["data"]["temp_password"]
+    assert (await client.get("/api/v1/users/me", headers=new_headers)).status_code == 401
+
+    after_reset_headers = await login_headers(client, "relogin@test.edu", password=temp_pw)
+    assert (await client.get("/api/v1/users/me", headers=after_reset_headers)).status_code == 200

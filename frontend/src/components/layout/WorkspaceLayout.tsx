@@ -10,6 +10,7 @@ import {
   Menu,
   Monitor,
   Moon,
+  Shield,
   Sun,
   User as UserIcon,
 } from 'lucide-react';
@@ -78,6 +79,7 @@ function navLinkClass(isActive: boolean): string {
 }
 
 function NavList({ onNavigate }: { onNavigate?: () => void }) {
+  const user = useAuthStore((s) => s.user);
   return (
     <nav className="flex flex-col gap-1 px-3">
       {NAV_ITEMS.map((item) => (
@@ -92,6 +94,16 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
           {item.label}
         </NavLink>
       ))}
+      {user?.role === 'ADMIN' && (
+        <NavLink
+          to="/admin"
+          className={({ isActive }) => navLinkClass(isActive)}
+          onClick={onNavigate}
+        >
+          <Shield className="h-4 w-4 shrink-0" />
+          管理后台
+        </NavLink>
+      )}
     </nav>
   );
 }

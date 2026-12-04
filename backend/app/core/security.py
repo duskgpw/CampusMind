@@ -7,6 +7,7 @@ AES-256-GCM 模型 API Key 加解密、掩码工具。
 
 import base64
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,7 +26,21 @@ _password_hasher = argon2.PasswordHasher()
 _GCM_NONCE_BYTES = 12
 _GCM_TAG_BYTES = 16
 
-_MASTER_KEY: bytes = base64.b64decode(settings.APP_MASTER_KEY, validate=True)
+def _get_master_key() -> bytes:
+    return base64.b64decode(settings.APP_MASTER_KEY, validate=True)
+
+
+_last_ns: int = 0
+
+
+def next_monotonic_ns() -> int:
+    """进程内严格单调递增的纳秒级时间戳，确保同毫秒内签发与吊销先后顺序精确可判。"""
+    global _last_ns
+    now_ns = time.time_ns()
+    if now_ns <= _last_ns:
+        now_ns = _last_ns + 1
+    _last_ns = now_ns
+    return now_ns
 
 
 def hash_password(plain: str) -> str:
@@ -43,7 +58,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 def create_access_token(*, user_id: str, role: str, tenant_id: str) -> str:
-    """签发 JWT：claims = sub(user_id)/role/tid(tenant_id)/jti/exp；有效期按 settings。"""
+    """签发 JWT：claims = sub(user_id)/role/tid(tenant_id)/jti/iat/iat_ns/exp；有效期按 settings。"""
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
@@ -51,6 +66,7 @@ def create_access_token(*, user_id: str, role: str, tenant_id: str) -> str:
         "tid": tenant_id,
         "jti": str(uuid.uuid4()),
         "iat": now,
+        "iat_ns": next_monotonic_ns(),
         "exp": now + timedelta(hours=settings.ACCESS_TOKEN_EXPIRE_HOURS),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
@@ -69,7 +85,7 @@ def decode_access_token(token: str) -> dict:
 def encrypt_api_key(plain: str) -> str:
     """AES-256-GCM 加密，返回 base64(nonce || ciphertext-with-tag)。"""
     nonce = os.urandom(_GCM_NONCE_BYTES)
-    ct_with_tag = AESGCM(_MASTER_KEY).encrypt(nonce, plain.encode("utf-8"), None)
+    ct_with_tag = AESGCM(_get_master_key()).encrypt(nonce, plain.encode("utf-8"), None)
     return base64.b64encode(nonce + ct_with_tag).decode("ascii")
 
 
@@ -80,7 +96,7 @@ def decrypt_api_key(cipher: str) -> str:
         if len(raw) < _GCM_NONCE_BYTES + _GCM_TAG_BYTES:
             raise ValueError("ciphertext too short")
         nonce, ct_with_tag = raw[:_GCM_NONCE_BYTES], raw[_GCM_NONCE_BYTES:]
-        return AESGCM(_MASTER_KEY).decrypt(nonce, ct_with_tag, None).decode("utf-8")
+        return AESGCM(_get_master_key()).decrypt(nonce, ct_with_tag, None).decode("utf-8")
     except Exception as exc:
         raise ValueError("API Key 解密失败：密文损坏或 APP_MASTER_KEY 不匹配") from exc
 

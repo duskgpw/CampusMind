@@ -57,7 +57,7 @@ def shanghai_today():
 os.environ.setdefault("JWT_SECRET", "test-jwt-secret-not-for-production")
 os.environ.setdefault(
     "APP_MASTER_KEY",
-    base64.b64encode(b"campusmind-test-master-key-32byte!").decode(),
+    base64.b64encode(b"campusmind-test-master-key-32byt").decode(),
 )
 os.environ.setdefault(
     "UPLOAD_DIR", os.path.join(tempfile.gettempdir(), "campusmind-test-uploads")
@@ -65,11 +65,13 @@ os.environ.setdefault(
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 
+from app.core import redis as redis_module  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import create_access_token, hash_password  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import QuotaPolicy, Tenant, User  # noqa: E402
+from app.models import AiUsageLog, QuotaPolicy, Tenant, User  # noqa: E402
+from app.modules.knowledge import tasks as kb_tasks_module  # noqa: E402
 
 
 # ---------- 事件循环后端（anyio pytest 插件） ----------
@@ -89,7 +91,9 @@ def _ensure_test_database() -> None:
     dbname = url.database
 
     async def _run() -> None:
-        admin_engine = create_async_engine(url.set(database="postgres"))
+        admin_engine = create_async_engine(
+            url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+        )
         try:
             async with admin_engine.connect() as conn:
                 exists = (
@@ -99,7 +103,6 @@ def _ensure_test_database() -> None:
                     )
                 ).scalar()
                 if not exists:
-                    await conn.execution_options(isolation_level="AUTOCOMMIT")
                     await conn.execute(text(f'CREATE DATABASE "{dbname}"'))
         finally:
             await admin_engine.dispose()
@@ -115,6 +118,8 @@ def setup_database():
         schema_engine = create_async_engine(TEST_DATABASE_URL)
         try:
             async with schema_engine.begin() as conn:
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 await conn.run_sync(Base.metadata.create_all)
         finally:
             await schema_engine.dispose()
@@ -127,6 +132,12 @@ def setup_database():
 async def clean_env():
     """每用例：清空全部业务表、重置 Redis、重建连接池，并种子默认租户。"""
     await engine.dispose()  # 丢弃上一个 event loop 的连接池，避免跨 loop 复用
+    if redis_module._client is not None:
+        try:
+            await redis_module._client.aclose()
+        except Exception:
+            pass
+        redis_module._client = None
     async with SessionLocal() as session:
         tables = ", ".join(f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables))
         await session.execute(text(f"TRUNCATE {tables} CASCADE"))
@@ -145,7 +156,22 @@ async def clean_env():
         await redis_client.flushdb()
     finally:
         await redis_client.aclose()
-    yield
+    try:
+        yield
+    finally:
+        if kb_tasks_module._arq_pool is not None:
+            try:
+                await kb_tasks_module._arq_pool.aclose()
+            except Exception:
+                pass
+            kb_tasks_module._arq_pool = None
+        if redis_module._client is not None:
+            try:
+                await redis_module._client.aclose()
+            except Exception:
+                pass
+            redis_module._client = None
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -302,10 +328,41 @@ def mock_llm(monkeypatch):
 
     def refusal_requested(messages) -> bool:
         joined = json.dumps(messages, ensure_ascii=False)
-        return "暂未检索到" in joined or "无依据" in joined
+        return "【无依据拒答指令】" in joined or "（本次未检索到相关资料）" in joined
+
+    async def _record_mock_usage(gw, *, usage_type: str, prompt_tokens: int, completion_tokens: int):
+        session = getattr(gw, "_session", None)
+        tenant_id = getattr(gw, "_tenant_id", None)
+        if session is None or not tenant_id:
+            return
+        user_id = getattr(gw, "_user_id", None)
+        conversation_id = getattr(gw, "_conversation_id", None)
+        session.add(
+            AiUsageLog(
+                tenant_id=uuid_module.UUID(str(tenant_id)),
+                user_id=uuid_module.UUID(str(user_id)) if user_id else None,
+                conversation_id=uuid_module.UUID(str(conversation_id)) if conversation_id else None,
+                usage_date=shanghai_today(),
+                usage_type=usage_type,
+                provider="mock",
+                model_name="mock-model",
+                is_fallback=False,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                status="SUCCESS",
+            )
+        )
+        await session.flush()
 
     async def fake_chat_completion(
-        self, *, messages, temperature=None, max_tokens=None, model_type="CHAT"
+        self,
+        *,
+        messages,
+        temperature=None,
+        max_tokens=None,
+        model_type="CHAT",
+        usage_type=None,
+        **_kwargs,
     ):
         calls["chat_completion"].append(
             {"messages": messages, "model_type": model_type}
@@ -318,15 +375,31 @@ def mock_llm(monkeypatch):
             )
         elif any(k in user_text for k in ("成绩", "一卡通余额", "学籍档案", "绩点")):
             content = json.dumps(
-                {"intent_type": "OUT_OF_SCOPE_PRIVATE", "search_query": user_text},
+                {
+                    "intent": "OUT_OF_SCOPE_PRIVATE",
+                    "rewritten_query": user_text,
+                    "intent_type": "OUT_OF_SCOPE_PRIVATE",
+                    "search_query": user_text,
+                },
                 ensure_ascii=False,
             )
         else:
             query = user_text
             content = json.dumps(
-                {"intent_type": "CAMPUS_RAG", "search_query": query},
+                {
+                    "intent": "CAMPUS_RAG",
+                    "rewritten_query": query,
+                    "intent_type": "CAMPUS_RAG",
+                    "search_query": query,
+                },
                 ensure_ascii=False,
             )
+        await _record_mock_usage(
+            self,
+            usage_type=usage_type or model_type,
+            prompt_tokens=10,
+            completion_tokens=8,
+        )
         return LLMResult(
             content=content,
             model_name="mock-model",
@@ -338,7 +411,14 @@ def mock_llm(monkeypatch):
         )
 
     async def fake_chat_completion_stream(
-        self, *, messages, temperature=None, max_tokens=None, model_type="CHAT"
+        self,
+        *,
+        messages,
+        temperature=None,
+        max_tokens=None,
+        model_type="CHAT",
+        usage_type=None,
+        **_kwargs,
     ):
         calls["stream"].append(
             {"messages": messages, "model_type": model_type}
@@ -349,6 +429,12 @@ def mock_llm(monkeypatch):
             pieces = ["根据《学生证管理办法》，", "补办需持身份证到学生处办理。"]
         for piece in pieces:
             yield StreamChunk(delta=piece)
+        await _record_mock_usage(
+            self,
+            usage_type=usage_type or model_type,
+            prompt_tokens=20,
+            completion_tokens=12,
+        )
         yield StreamChunk(
             finished=True,
             result=LLMResult(

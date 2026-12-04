@@ -2,6 +2,7 @@ import { request } from '@/api/client';
 import type { Faq, PageData, ServiceGuide } from '@/types';
 
 export interface GuideListParams {
+  [key: string]: unknown;
   page?: number;
   page_size?: number;
   category?: string;
@@ -14,6 +15,7 @@ export function listGuides(params: GuideListParams = {}): Promise<PageData<Servi
 }
 
 export interface FaqListParams {
+  [key: string]: unknown;
   category?: string;
   keyword?: string;
 }

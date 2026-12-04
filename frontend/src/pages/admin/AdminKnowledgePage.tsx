@@ -66,12 +66,6 @@ import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 10;
 
-const PROCESSING_LABEL: Record<ProcessingStatus, string> = {
-  PENDING: '待处理',
-  PROCESSING: '处理中',
-  READY: '已就绪',
-  FAILED: '失败',
-};
 
 const EFFECTIVE_LABEL: Record<EffectiveStatus, string> = {
   ACTIVE: '现行有效',

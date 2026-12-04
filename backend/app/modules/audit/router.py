@@ -36,15 +36,21 @@ async def list_audit_logs(
         )
     ).scalar_one()
     stmt = (
-        select(AuditLog)
+        select(AuditLog, User.display_name)
+        .outerjoin(User, User.id == AuditLog.actor_id)
         .where(*conditions)
         .order_by(AuditLog.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    items = list((await session.execute(stmt)).scalars().all())
+    rows = (await session.execute(stmt)).all()
+    out_items: list[AuditLogOut] = []
+    for log_item, actor_name in rows:
+        dto = AuditLogOut.model_validate(log_item)
+        dto.actor_name = actor_name
+        out_items.append(dto)
     data = PageData(
-        items=[AuditLogOut.model_validate(item) for item in items],
+        items=out_items,
         total=int(total),
         page=page,
         page_size=page_size,

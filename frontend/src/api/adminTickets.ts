@@ -4,6 +4,7 @@ import { request } from '@/api/client';
 import type { PageData, ServiceRequest, User } from '@/types';
 
 export interface AdminRequestListParams {
+  [key: string]: unknown;
   page?: number;
   page_size?: number;
   status?: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'REJECTED';

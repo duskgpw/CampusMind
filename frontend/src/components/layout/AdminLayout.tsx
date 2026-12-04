@@ -8,10 +8,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
-  Monitor,
-  Moon,
   ScrollText,
-  Sun,
   Users,
   BookOpen,
 } from 'lucide-react';
@@ -55,7 +52,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
           {item.label}
         </NavLink>
       ))}
-      <NavLink to="/app" className={({ isActive }) => navLinkClass(false)} onClick={onNavigate}>
+      <NavLink to="/app" className={() => navLinkClass(false)} onClick={onNavigate}>
         <ArrowLeft className="h-4 w-4 shrink-0" />
         返回工作台
       </NavLink>

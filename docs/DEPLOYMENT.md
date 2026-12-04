@@ -77,7 +77,7 @@
 |---|---|---|---|
 | `INITIAL_ADMIN_EMAIL` | 否 | 空 | 设置后 `init-system` 受控创建首个 ADMIN；留空跳过 |
 | `INITIAL_ADMIN_PASSWORD` | 否 | 空 | 同上；首登后应立即改密 |
-| `VITE_API_BASE_URL` | 否 | `/api` | 前端 API 基址；生产为同源相对路径，保持 `/api` 即可 |
+| `VITE_API_BASE_URL` | 否 | 空串 `""` | 前端 API 基址；请求路径已自带 `/api/v1` 前缀，同源部署保持留空即可 |
 | `SITE_DOMAIN` | **是**（本手册部署） | — | 反代站点域名，注入 `deploy/Caddyfile` 占位符；本地测试可设 `localhost` |
 
 ## 4. 首次部署步骤（Caddy 方案）

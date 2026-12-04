@@ -26,11 +26,15 @@ dependencies = [
     "pymupdf>=1.24",
     "python-docx>=1.1",
     "pgvector>=0.3",
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.2",
+    # 测试基座采用 anyio pytest 插件驱动异步用例（conftest.py 注释明确无需 pytest-asyncio，
+    # 引入 pytest-asyncio 会与其事件循环 fixture 冲突）；显式声明避免仅靠传递依赖。
+    "anyio>=4.4",
     "ruff>=0.5",
 ]
 

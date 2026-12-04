@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, getToken } from '@/api/client';
+import { ApiError, buildUrl, getToken, handleUnauthorized } from '@/api/client';
 import type { Citation } from '@/types';
 
 const FRAME_SEPARATOR = /\r?\n\r?\n/;
@@ -59,7 +59,7 @@ export async function streamSSE(
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
+  const res = await fetch(buildUrl(path), {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
@@ -67,6 +67,9 @@ export async function streamSSE(
   });
 
   if (!res.ok || !res.body) {
+    if (res.status === 401) {
+      handleUnauthorized();
+    }
     let code = `HTTP_${res.status}`;
     let message = `请求失败（HTTP ${res.status}）`;
     try {

@@ -63,7 +63,7 @@ async def _seed_ready_kb_document(client, db_session, mock_llm) -> None:
     await process_document({"job_try": 1}, str(doc["id"]))
 
 
-async def _delta_text(events) -> str:
+def _delta_text(events) -> str:
     return "".join(
         payload.get("content", "") for name, payload in events if name == "delta"
     )

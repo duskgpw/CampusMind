@@ -2,6 +2,7 @@ import { request } from '@/api/client';
 import type { Notice, PageData } from '@/types';
 
 export interface NoticeListParams {
+  [key: string]: unknown;
   page?: number;
   page_size?: number;
   category?: string;

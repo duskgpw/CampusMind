@@ -15,7 +15,7 @@ class AuditService:
     async def log(
         self,
         *,
-        actor_id: str,
+        actor_id: uuid.UUID | str,
         action: str,
         target_type: str,
         target_id: str | None = None,
@@ -24,7 +24,7 @@ class AuditService:
     ) -> None:
         # audit_logs.tenant_id 为 NOT NULL，而契约 log 签名未含 tenant_id：
         # 按操作人归属租户在调用方同一事务内解析，不增加调用方负担
-        actor_pk = uuid.UUID(actor_id)
+        actor_pk = actor_id if isinstance(actor_id, uuid.UUID) else uuid.UUID(actor_id)
         result = await self._session.execute(
             select(User.tenant_id).where(User.id == actor_pk)
         )

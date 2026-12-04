@@ -5,6 +5,7 @@
 JWT 的 jti 写入 Redis 黑名单（键 token_blacklist:{jti}，TTL=剩余有效期，C-SECURITY@1）。
 """
 
+import asyncio
 import logging
 import time
 import uuid
@@ -27,6 +28,7 @@ from app.models import User
 logger = logging.getLogger(__name__)
 
 PASSWORD_MIN_LENGTH = 8
+_DUMMY_PASSWORD_HASH = hash_password("CampusMindDummyPass123")
 
 
 def validate_password_strength(plain: str) -> None:
@@ -62,7 +64,7 @@ async def register_user(
         display_name=display_name,
         campus_id_no=campus_id_no,
         department=department,
-        password_hash=hash_password(password),
+        password_hash=await asyncio.to_thread(hash_password, password),
         role="STUDENT",
         status="ACTIVE",
         must_change_password=False,
@@ -80,12 +82,13 @@ async def register_user(
 async def authenticate_user(
     session: AsyncSession, *, tenant_id: uuid.UUID, email: str, password: str
 ) -> User:
-    """校验凭据与 ACTIVE 状态；账号不存在、密码错误、被禁用统一文案防枚举。"""
+    """校验凭据与 ACTIVE 状态；账号不存在、密码错误、被禁用均走 Argon2id 并统一文案防枚举。"""
     user = await get_user_by_email(session, tenant_id=tenant_id, email=email)
     if user is None:
+        await asyncio.to_thread(verify_password, password, _DUMMY_PASSWORD_HASH)
         raise UnauthorizedError("邮箱或密码不正确")
     # 禁用账号同样完整校验一次哈希，避免通过响应时间区分账号状态
-    password_ok = verify_password(password, user.password_hash)
+    password_ok = await asyncio.to_thread(verify_password, password, user.password_hash)
     if not password_ok or user.status != "ACTIVE":
         raise UnauthorizedError("邮箱或密码不正确")
     return user

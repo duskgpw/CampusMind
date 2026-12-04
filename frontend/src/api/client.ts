@@ -1,7 +1,8 @@
 import type { Envelope } from '@/types';
 
-const BASE_URL = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
+const RAW_BASE_URL = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env
   ?.VITE_API_BASE_URL ?? '') as string;
+const BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
 
 /** SSE 等模块复用的对外导出名（= BASE_URL，语义一致） */
 export const API_BASE_URL = BASE_URL;
@@ -39,7 +40,7 @@ export function clearToken(): void {
 }
 
 // 401 时清理登录态；登录/注册页自身不跳转（避免打断错误提示 toast）
-function handleUnauthorized(): void {
+export function handleUnauthorized(): void {
   clearToken();
   const path = window.location.pathname;
   if (!path.startsWith('/login') && !path.startsWith('/register')) {
@@ -47,8 +48,14 @@ function handleUnauthorized(): void {
   }
 }
 
-function buildUrl(path: string, params?: Record<string, unknown>): string {
-  let url = `${BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+export function buildUrl(path: string, params?: Record<string, unknown>): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  // 防重保护：若 VITE_API_BASE_URL 被误配为 '/api' 而 path 已带 '/api/' 前缀，避免拼出 '/api/api/v1/...'
+  const effectiveBase =
+    BASE_URL.endsWith('/api') && normalizedPath.startsWith('/api/')
+      ? BASE_URL.slice(0, -4)
+      : BASE_URL;
+  let url = `${effectiveBase}${normalizedPath}`;
   if (params) {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {

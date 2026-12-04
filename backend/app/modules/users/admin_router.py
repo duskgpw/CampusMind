@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_user, require_roles
+from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.exceptions import NotFoundError
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
@@ -34,7 +34,7 @@ def _request_id(request: Request) -> str | None:
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return get_client_ip(request)
 
 
 async def _get_tenant_user_or_404(session: AsyncSession, tenant_id: UUID, user_id: UUID) -> User:
@@ -159,10 +159,15 @@ async def reset_user_password(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _admin_guard: object = Depends(require_roles("ADMIN")),
+    redis: Redis = Depends(get_redis),
 ) -> Envelope[ResetPasswordResponse]:
     target = await _get_tenant_user_or_404(session, current_user.tenant_id, user_id)
     temp_password = await service.reset_user_password(
-        session, actor=current_user, target=target, ip_address=_client_ip(request)
+        session,
+        actor=current_user,
+        target=target,
+        ip_address=_client_ip(request),
+        redis=redis,
     )
     data = ResetPasswordResponse(
         user_id=target.id, temp_password=temp_password, must_change_password=True

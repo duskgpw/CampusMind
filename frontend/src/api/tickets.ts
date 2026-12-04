@@ -15,6 +15,7 @@ export function submitRequest(payload: TicketSubmitPayload): Promise<ServiceRequ
 }
 
 export interface TicketListParams {
+  [key: string]: unknown;
   page?: number;
   page_size?: number;
   status?: RequestStatus;

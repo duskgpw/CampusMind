@@ -8,7 +8,10 @@ export type IntentType =
   | 'SERVICE_GUIDE'
   | 'HYBRID'
   | 'GENERAL'
-  | 'OUT_OF_SCOPE_PRIVATE';
+  | 'OUT_OF_SCOPE_PRIVATE'
+  | 'ACADEMIC'
+  | 'CAMPUS_LIFE'
+  | 'GENERAL_CAMPUS';
 
 export type NoticeStatus = 'PUBLISHED' | 'OFFLINE';
 
@@ -62,7 +65,7 @@ export interface Citation {
 /** GET /quotas/me 响应（C-QUOTA-SVC@1 quota_summary） */
 export interface QuotaSummary {
   role: string;
-  daily_limit: number;
+  daily_limit: number | null;
   used_today: number;
   remaining_today: number | null;
   is_unlimited: boolean;

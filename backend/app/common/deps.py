@@ -7,7 +7,7 @@ get_current_user 校验链：Bearer 解析 → decode JWT（过期/非法 → To
 
 import uuid
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,38 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 
 _TOKEN_BLACKLIST_PREFIX = "token_blacklist:"
 _USER_REVOKED_PREFIX = "user_revoked:"
+
+
+def get_client_ip(request: Request) -> str:
+    """提取客户端真实 IP：反代场景优先取 X-Forwarded-For 首跳或 X-Real-IP。"""
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        first_ip = xff.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    xri = request.headers.get("x-real-ip")
+    if xri and xri.strip():
+        return xri.strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _is_token_revoked_by_marker(revoked_raw: str, *, jti: str, claims: dict) -> bool:
+    if revoked_raw == "1":
+        return True
+    revoked_ts_str, _, exempt_jti = revoked_raw.partition(":")
+    if exempt_jti and jti == exempt_jti:
+        return False
+    try:
+        revoked_ns = int(revoked_ts_str)
+    except ValueError:
+        return True
+    token_iat_ns = claims.get("iat_ns")
+    if isinstance(token_iat_ns, int):
+        return token_iat_ns <= revoked_ns
+    iat = claims.get("iat")
+    if isinstance(iat, (int, float)):
+        return int(iat * 1_000_000_000) <= revoked_ns
+    return True
 
 
 async def get_current_tenant(session: AsyncSession = Depends(get_db)) -> Tenant:
@@ -60,7 +92,8 @@ async def get_current_user(
     redis = get_redis()
     if await redis.get(f"{_TOKEN_BLACKLIST_PREFIX}{jti}"):
         raise TokenRevokedError("登录凭证已注销，请重新登录")
-    if await redis.get(f"{_USER_REVOKED_PREFIX}{user_id}"):
+    revoked_raw = await redis.get(f"{_USER_REVOKED_PREFIX}{user_id}")
+    if revoked_raw and _is_token_revoked_by_marker(revoked_raw, jti=jti, claims=claims):
         raise TokenRevokedError("会话已被吊销，请重新登录")
 
     result = await session.execute(select(User).where(User.id == user_pk))

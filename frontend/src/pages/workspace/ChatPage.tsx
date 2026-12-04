@@ -133,7 +133,7 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
 
   // C-CHAT-SSE@1 第 7 条:URL 上下文参数
-  const [guideContextId, setGuideContextId] = useState<string | null>(() =>
+  const [guideContextId] = useState<string | null>(() =>
     searchParams.get('guide_context_id'),
   );
   const autoSentRef = useRef(false);

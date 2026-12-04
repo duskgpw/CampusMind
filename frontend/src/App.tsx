@@ -1,7 +1,9 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { getErrorMessage } from '@/api/client';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { WorkspaceLayout } from '@/components/layout/WorkspaceLayout';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Toaster } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/authStore';
@@ -31,19 +33,61 @@ function PageFallback() {
   );
 }
 
-/** 登录守卫：无 token 跳 /login；token 存在但 user 未恢复时先静默 fetchMe */
+/** 登录守卫：无 token 跳 /login；token 存在但 user 未恢复时先静默 fetchMe；非 401 异常展示重试兜底 */
 function RequireAuth() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const fetchMe = useAuthStore((s) => s.fetchMe);
+  const logout = useAuthStore((s) => s.logout);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    // 401 时 client 已清理 token 并跳转登录页，此处避免未处理的 rejection
-    if (token && !user) void fetchMe().catch(() => undefined);
-  }, [token, user, fetchMe]);
+    if (!token || user) {
+      setLoadError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadError(null);
+    // 401 时 client 已清理 token 并跳转登录页；5xx/断网时设置错误态防止永久骨架屏
+    fetchMe().catch((err) => {
+      if (!cancelled) {
+        setLoadError(getErrorMessage(err));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, user, fetchMe, retryCount]);
 
   if (!token) return <Navigate to="/login" replace />;
-  if (!user) return <PageFallback />;
+  if (!user) {
+    if (loadError) {
+      return (
+        <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 px-4 text-center">
+          <div className="space-y-1">
+            <p className="text-base font-medium">用户信息加载失败</p>
+            <p className="text-sm text-muted-foreground">{loadError}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => setRetryCount((c) => c + 1)}>
+              重试
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void logout();
+              }}
+            >
+              退出重新登录
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return <PageFallback />;
+  }
   return <Outlet />;
 }
 
