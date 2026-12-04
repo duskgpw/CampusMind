@@ -293,6 +293,10 @@ export default function ChatPage() {
           if (opts?.autoFromUrl) removeQueryParam('q');
         } else if (outcome.status === 'interrupted') {
           const partial = outcome.content.trim();
+          const stoppedManually = outcome.interruptedReason === 'manual';
+          const footerText = stoppedManually
+            ? '回答已被手动停止,以上为已生成的部分内容'
+            : '回答已中断,以上为已保留的生成内容';
           queryClient.setQueryData<Conversation>(['conversation', convId], (old) => {
             if (!old) return old;
             const next = [...(old.messages ?? []), userMsg];
@@ -301,7 +305,7 @@ export default function ChatPage() {
                 id: `local-assistant-${Date.now()}`,
                 conversation_id: convId,
                 role: 'assistant',
-                content: `${partial}\n\n> *(回答已被手动停止,以上为已生成的部分内容)*`,
+                content: `${partial}\n\n> *(${footerText})*`,
                 citations: outcome.citations,
                 created_at: now,
               });
@@ -311,7 +315,13 @@ export default function ChatPage() {
           syncListMeta(convId, undefined, now, partial ? 2 : 1);
           reset();
           setPendingUser(null);
-          if (partial) toast({ title: '已停止回答', description: '已生成的部分内容已保留' });
+          if (partial) {
+            toast(
+              stoppedManually
+                ? { title: '已停止回答', description: '已生成的部分内容已保留' }
+                : { title: '回答已中断', description: '网络或上游异常,已保留部分内容' },
+            );
+          }
           if (opts?.autoFromUrl) removeQueryParam('q');
         } else {
           // error 帧:主备全失败,不消耗额度;保留用户消息并展示错误行

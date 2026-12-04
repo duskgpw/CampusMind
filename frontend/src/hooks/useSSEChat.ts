@@ -15,12 +15,19 @@ export interface StreamingAssistant {
  * 单轮发送结果(定稿所需数据全部内聚在 outcome 中,页面无需回读 state):
  * - done:正常完成,content/citations 为完整回答
  * - error:后端 SSE error 帧(如主备全失败),不消耗额度
- * - interrupted:用户主动停止或流异常关闭,content 为已生成的部分内容
+ * - interrupted:流被中断,content 为已生成的部分内容;
+ *   interruptedReason 区分 'manual'(用户主动停止)与 'unexpected'(流未收到终态帧即关闭)
  */
 export type SendOutcome =
   | { status: 'done'; done: SSEDone; meta: SSEMeta | null; content: string; citations: Citation[] }
   | { status: 'error'; error: SSEError; meta: SSEMeta | null }
-  | { status: 'interrupted'; meta: SSEMeta | null; content: string; citations: Citation[] };
+  | {
+      status: 'interrupted';
+      interruptedReason: 'manual' | 'unexpected';
+      meta: SSEMeta | null;
+      content: string;
+      citations: Citation[];
+    };
 
 export interface SendOptions {
   conversationId: string;
@@ -90,7 +97,13 @@ export function useSSEChat() {
       );
     } catch (err) {
       if (controller.signal.aborted) {
-        return { status: 'interrupted', meta, content, citations: [...citations] };
+        return {
+          status: 'interrupted',
+          interruptedReason: 'manual',
+          meta,
+          content,
+          citations: [...citations],
+        };
       }
       // 终止帧(尤其是 error)已到达后连接层再抛异常:以已捕获终态为准,
       // 保证流后 error 帧按失败呈现(done 按成功呈现),不被误判成通用网络错误
@@ -107,8 +120,14 @@ export function useSSEChat() {
 
     if (errorData) return { status: 'error', error: errorData, meta };
     if (doneData) return { status: 'done', done: doneData, meta, content, citations };
-    // 流关闭但既无 done 也无 error 帧(如连接中断):按中断处理
-    return { status: 'interrupted', meta, content, citations: [...citations] };
+    // 流关闭但既无 done 也无 error 帧(如连接提前中断):按非预期中断处理
+    return {
+      status: 'interrupted',
+      interruptedReason: 'unexpected',
+      meta,
+      content,
+      citations: [...citations],
+    };
   }, []);
 
   return { phase, streaming, send, stop, reset };
