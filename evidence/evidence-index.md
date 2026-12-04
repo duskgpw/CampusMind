@@ -53,4 +53,7 @@
 | EV-0047 | 2026-12-05 | GIT | Commit `f9f8922`（S5-C 对话 SSE 响应边界：流前 HTTP 包络/流后 error 帧不发 done，2 文件） | S5-C | 主控 Agent | 已归档 |
 | EV-0048 | 2026-12-05 | GIT | Commit `e08d939`（S5-D 前端 AI 页终态帧优先与 error 不误显成功，1 文件） | S5-D | 主控 Agent | 已归档 |
 | EV-0049 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段5_module03纯净回归报告.md`（基于纯净 e08d939：全量 **81 passed / 0 failed**、tsc 0、build 0；7 项无 Key 未验证如实清单） | S5-E | 测试部署 Agent | 已归档（真实端到端未验证） |
-| EV-0050 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-03/development-summary.md`（阶段 5 四条链路开发总结） | module-03 | 主控 Agent | 待 Antigravity 独立审查 |
+| EV-0050 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-03/development-summary.md`（阶段 5 四条链路开发总结） | module-03 | 主控 Agent | 已初审（不通过，3×P1；见 EV-0052） |
+| EV-0051 | 2026-12-05 | GIT | Commit `54780bb`（M03-P1-01~03 修复：受控出站绑定校验 IP/首正文 8s 固定截止/显式完成标志区分 + 8 离线用例，4 文件，零混入 knowledge/chat/前端） | S5R-A | 主控 Agent | 已归档 |
+| EV-0052 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-03/initial-audit-report.md`（初审：不通过，3×P1）+ `fix-record.md`（逐条修复映射） | module-03 | WorkBuddy 审查 / 主控 Agent | 初审已归档，修复完成待复测 |
+| EV-0053 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S5R-module03修复任务说明.md`（M03-P1-01~03 修复规格与离线测试要求） | S5R-A | 主控 Agent | 已归档 |
