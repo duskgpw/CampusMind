@@ -196,3 +196,104 @@ async def test_stream_false_returns_envelope(client, db_session, mock_llm):
     data = resp.json()["data"]
     assert {"user_message", "assistant_message", "remaining_quota"} <= set(data)
     assert data["assistant_message"]["content"]
+
+# ---------- SSE 响应边界（S5-C）：流前失败 HTTP 包络 / 流后失败 error 帧（不发 done） ----------
+
+
+async def test_precheck_failure_returns_http_envelope(client, db_session):
+    """流开始前（precheck 配额校验）失败 → 429 标准 HTTP 包络，不进入 SSE。"""
+    await register_user(client, "boundary_pre@test.edu")
+    headers = await login_headers(client, "boundary_pre@test.edu")
+    conv = (
+        await client.post(
+            "/api/v1/conversations", json={"title": "边界"}, headers=headers
+        )
+    ).json()["data"]
+    # daily=0 策略 → precheck 阶段抛 QuotaExceededError（429）
+    await seed_quota_policy(db_session, role="STUDENT", daily=0)
+
+    resp = await client.post(
+        f"/api/v1/conversations/{conv['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 429, resp.text
+    assert resp.headers["content-type"].startswith("application/json")
+    assert resp.json()["code"] == "QUOTA_EXCEEDED"
+    assert "event:" not in resp.text  # 未进入 SSE 流
+
+
+async def test_stream_failure_after_body_emits_error_frame_no_done(
+    client, db_session, monkeypatch
+):
+    """流已开始且已输出正文后断流 → 仅 error 帧结束，绝不发 done。"""
+    from app.common.exceptions import AiProviderUnavailableError
+    from app.modules.ai_gateway.gateway import LLMGateway, StreamChunk
+
+    async def fake_embeddings(self, texts):
+        return [[0.0] * 1024 for _ in texts]
+
+    async def fake_stream(
+        self, *, messages, temperature=None, max_tokens=None,
+        model_type="CHAT", usage_type=None, **_kwargs,
+    ):
+        yield StreamChunk(delta="部分回答")
+        raise AiProviderUnavailableError("AI 流式响应中断，请重新发送消息")
+
+    monkeypatch.setattr(LLMGateway, "create_embeddings", fake_embeddings)
+    monkeypatch.setattr(LLMGateway, "chat_completion_stream", fake_stream)
+
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="boundary_after@test.edu"
+    )
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    events = parse_sse(resp.text)
+    names = [name for name, _ in events]
+    assert "error" in names
+    assert "done" not in names
+    assert names[-1] == "error"
+    assert dict(events)["error"]["code"] == "AI_PROVIDER_UNAVAILABLE"
+    assert _delta_text(events) == "部分回答"  # 已输出正文被保留
+
+
+async def test_stream_failure_zero_body_after_headers_emits_error_frame(
+    client, db_session, monkeypatch
+):
+    """响应头已发送但尚未输出正文即失败 → 仍仅 error 帧（无 delta、无 done）。"""
+    from app.common.exceptions import AiProviderUnavailableError
+    from app.modules.ai_gateway.gateway import LLMGateway
+
+    async def fake_embeddings(self, texts):
+        return [[0.0] * 1024 for _ in texts]
+
+    async def fake_stream(
+        self, *, messages, temperature=None, max_tokens=None,
+        model_type="CHAT", usage_type=None, **_kwargs,
+    ):
+        raise AiProviderUnavailableError("AI 服务暂时不可用（主备模型均调用失败）")
+        yield  # pragma: no cover - 仅为使其成为异步生成器
+
+    monkeypatch.setattr(LLMGateway, "create_embeddings", fake_embeddings)
+    monkeypatch.setattr(LLMGateway, "chat_completion_stream", fake_stream)
+
+    headers, conversation = await _student_with_conversation(
+        client, db_session, email="boundary_zero@test.edu"
+    )
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/messages",
+        json={"content": "补办学生证需要什么材料？", "stream": True},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    events = parse_sse(resp.text)
+    names = [name for name, _ in events]
+    assert names[0] == "meta"  # 响应头后已下发 meta 帧
+    assert "error" in names and "done" not in names
+    assert names[-1] == "error"
+    assert _delta_text(events) == ""  # 零正文
+    assert dict(events)["error"]["code"] == "AI_PROVIDER_UNAVAILABLE"

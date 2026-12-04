@@ -27,7 +27,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.exceptions import NotFoundError
+from app.common.exceptions import AppError, NotFoundError
 from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.intent_router import IntentDecision, route_intent
 from app.modules.chat.models import Conversation, Message
@@ -485,12 +485,19 @@ async def stream_chat_message(
         # 不写 done 帧；session 由请求上下文正常关闭归还连接
         await _persist_partial(session, conversation, state)
         raise
+    except AppError as exc:
+        # 7-A 错误类型对接：流已开始，HTTP 状态码不可再变更，只能以 error 帧结束（不写 done）。
+        # 沿用业务异常 code（如 AI_PROVIDER_UNAVAILABLE），message 为可安全展示文案。
+        logger.warning(
+            "对话编排业务异常 conversation_id=%s code=%s", conversation.id, exc.code
+        )
+        yield _format_sse("error", {"code": exc.code, "message": exc.message})
     except Exception:
-        # 生成异常兜底：主备全失败不消耗额度（网关仅写 FAILED 流水），不落 assistant
-        logger.exception("对话编排异常 conversation_id=%s", conversation.id)
+        # 未预期异常：脱敏为 INTERNAL_ERROR，流已开始同样只以 error 帧结束（不写 done）。
+        logger.exception("对话编排未预期异常 conversation_id=%s", conversation.id)
         yield _format_sse(
             "error",
-            {"code": "AI_PROVIDER_UNAVAILABLE", "message": "当前 AI 服务繁忙，请稍后再试"},
+            {"code": "INTERNAL_ERROR", "message": "服务器内部错误，请稍后重试"},
         )
 
 
