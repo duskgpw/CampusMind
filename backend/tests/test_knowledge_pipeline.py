@@ -2,6 +2,7 @@
 
 import os
 import uuid as uuid_lib
+from datetime import datetime
 from io import BytesIO
 
 import fitz
@@ -147,6 +148,29 @@ async def test_expired_document_blocked_from_retrieval(client, db_session, mock_
     db_session.expire_all()
     hits_after = await retriever.search(query_embedding=query_vec)
     assert hits_after == []
+
+
+async def test_patch_document_returns_serializable_updated_at(
+    client, db_session, mock_llm
+):
+    """回归：PATCH 文档须返回 200 且 updated_at 可序列化（修复 MissingGreenlet/ResponseValidationError）。"""
+    _, admin_h = await admin_headers(db_session)
+    doc = await upload_knowledge_document(
+        client, admin_h, filename="patch.txt", content=SAMPLE_TEXT.encode("utf-8")
+    )
+    await _process_to_completion(db_session, doc)
+
+    resp = await client.patch(
+        f"/api/v1/admin/knowledge/documents/{doc['id']}",
+        json={"title": "更新后的文档标题"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["title"] == "更新后的文档标题"
+    assert data["updated_at"]
+    # 必须是合法 ISO-8601 时间戳（能解析即证明字段已正常序列化）
+    datetime.fromisoformat(data["updated_at"].replace("Z", "+00:00"))
 
 
 async def test_delete_document_cascades_chunks_and_disk_file(

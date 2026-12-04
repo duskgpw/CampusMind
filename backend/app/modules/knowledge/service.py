@@ -265,6 +265,7 @@ class KnowledgeService:
             ip_address=ip_address,
         )
         await self.session.commit()
+        await self.session.refresh(document)
 
         try:
             await enqueue_process_document(str(document.id))
@@ -337,6 +338,7 @@ class KnowledgeService:
             ip_address=ip_address,
         )
         await self.session.commit()
+        await self.session.refresh(document)
         return document
 
     async def reindex_document(
