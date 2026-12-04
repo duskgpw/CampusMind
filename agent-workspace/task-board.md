@@ -41,12 +41,13 @@
 | S3-04 模块自测 | 测试 E2 | ✅ | 语法 102 文件 0 错误 |
 | module-01 独立审查（初审+复测） | Antigravity | ✅ | `retest-report.md` 通过（23 passed / tsc 0 / vite build 0 / 浏览器 6 步全过；NEW-P2-01 Toast 转入阶段 4 修复） |
 
-## 阶段 4：校园业务模块（module-02，进行中）
+## 阶段 4：校园业务模块（module-02，开发完成待独立审查）
 
 | 任务 | 负责人 | 状态 | 说明 |
 |---|---|---|---|
-| S4-01 notices/guides（CM-BIZ-001） | 后端 Agent | 🔄 | 批次 B 4 文件接管、`get_published` 去 commit、RFC-001/002、AI 只读查询 |
-| S4-02 tickets（CM-BIZ-002） | 后端 Agent | 🔄 | 事务/RBAC/状态机核验 |
-| S4-03 前端（CM-BIZ-003/004） | 前端 Agent | 🔄 | NEW-P2-01 Toast 修复 + 页面契约核验 |
-| S4-04 语料台账 + 纯净 Commit 实跑 | 测试部署 Agent | 🔄 | campus-data/README + pytest/tsc/vite |
+| S4-01 notices/guides（CM-BIZ-001） | 后端 B4 | ✅ | `get_published` 去 commit、RFC-002 合规、`list_*_for_ai` 只读查询 |
+| S4-02 tickets（CM-BIZ-002） | 后端 I2 | ✅ | process/assign 审计 flush；RBAC/状态机核验全过 |
+| S4-03 前端（CM-BIZ-003/004） | 前端 D4 | ✅ | NEW-P2-01 Toast 修复；页面契约核验 + tsc 0 |
+| S4-04 纯净 Commit 实跑 | 测试部署 E3 | ✅ | 31f36b0：阶段4 12 passed；全量 54+1（1 项属阶段5）；tsc/build 0 |
+| module-02 独立审查 | Antigravity | ⏳ | 总结：docs/quality-audit/module-02/development-summary.md |
 | P1 弹性（CM-EXT-001） | — | ⬜（不阻塞） | 教师申请审核/用量看板/教学模板 |
