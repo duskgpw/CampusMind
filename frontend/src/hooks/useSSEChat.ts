@@ -92,6 +92,10 @@ export function useSSEChat() {
       if (controller.signal.aborted) {
         return { status: 'interrupted', meta, content, citations: [...citations] };
       }
+      // 终止帧(尤其是 error)已到达后连接层再抛异常:以已捕获终态为准,
+      // 保证流后 error 帧按失败呈现(done 按成功呈现),不被误判成通用网络错误
+      if (errorData) return { status: 'error', error: errorData, meta };
+      if (doneData) return { status: 'done', done: doneData, meta, content, citations };
       // HTTP 层异常(429 配额/限流、403 越权等):清空过渡态后向上抛,由页面 toast 处理
       setPhase('idle');
       setStreaming(null);
