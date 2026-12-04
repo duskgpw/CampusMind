@@ -26,7 +26,7 @@
 | M02-P2-01 | `external_link` 未限 http(s) 协议（javascript: 注入风险） | 后端 `guides/schemas.py` `_normalize_external_link` validator（空串→None，仅 http/https）；前端 `GuidesFaqPage.tsx` 渲染前 `/^https?:\/\//i` 守卫 | ✅ 新增用例 `test_guide_external_link_protocol_validation`（javascript:/ftp: → 400，https → 200） |
 | M02-P2-02 | 管理员创建通知未审计；update/delete 缺 ip_address；3 处 `request.client.host` | `notices/router.py` 记录 `NOTICE_CREATE` 审计；`notices/service.py` 补 ip_address；`notices/router.py`、`guides/admin_router.py`、`tickets/service.py` 统一 `deps.get_client_ip` | ✅ 源码核验 + 相关用例通过 |
 | M02-P2-03 | 终态可改派；搜索未含 description/process_content/department | `tickets/service.py assign_request` 终态 → 400；`admin_list` 补 `description.ilike`；`guides/service.py` 补 `process_content`/`department` ilike；前端 `AdminTicketsPage.tsx` 终态行禁用指派按钮 | ✅ 源码核验 + 回归通过 |
-| M02-P2-04 | `campus-data/README.md` 分类编码与 `cli.py` 不一致 | README 7 类统一小写 snake_case（`academic_affairs`/`student_handbook`/`aid_policy`/`campus_life`/…），与种子完全对齐 | ✅ 人工核对 |
+| M02-P2-04 | `campus-data/README.md` 分类编码与 `cli.py` 不一致 | README 7 类统一小写 snake_case；**4 类与 `cli.py CATEGORY_SEED` 逐字对齐**（`academic_affairs`/`student_handbook`/`aid_policy`/`life_service`——修正了此前误用的 Agent 键 `campus_life`）；`school_overview`/`colleges`/`service_guide` 3 类为台账扩展，标注于 CM-AI-002 入库前补充种子/映射 | ✅ 人工逐字核对 + 本次独立修正 Commit |
 
 ## 三、P3 处理（2/2）
 

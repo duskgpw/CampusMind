@@ -228,3 +228,33 @@ async def test_guide_external_link_protocol_validation(client, db_session):
     )
     assert ok.status_code in (200, 201), ok.text
     assert ok.json()["data"]["external_link"] == "https://jwc.ynufe.edu.cn/guide"
+
+async def _assert_admin_pagination_boundary(client, admin_h, path: str) -> None:
+    """管理列表分页边界：page_size=100 → 200（data=items/page_size），101 → 400 VALIDATION_ERROR。"""
+    ok = await client.get(path, params={"page_size": 100}, headers=admin_h)
+    assert ok.status_code == 200, ok.text
+    data = ok.json()["data"]
+    assert data["page_size"] == 100
+    assert isinstance(data["items"], list)
+
+    bad = await client.get(path, params={"page_size": 101}, headers=admin_h)
+    assert bad.status_code == 400, bad.text
+    assert bad.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_admin_notices_list_page_size_boundary(client, db_session):
+    """M02-P1-01：管理端通知列表 page_size=100 正常、101 被拒（400）。"""
+    _, admin_h = await admin_headers(db_session)
+    await _assert_admin_pagination_boundary(client, admin_h, "/api/v1/admin/notices")
+
+
+async def test_admin_faqs_list_page_size_boundary(client, db_session):
+    """M02-P1-01：管理端 FAQ 列表 page_size=100 正常、101 被拒（400）。"""
+    _, admin_h = await admin_headers(db_session)
+    await _assert_admin_pagination_boundary(client, admin_h, "/api/v1/admin/faqs")
+
+
+async def test_admin_guides_list_page_size_boundary(client, db_session):
+    """M02-P1-01：管理端指南列表 page_size=100 正常、101 被拒（400）。"""
+    _, admin_h = await admin_headers(db_session)
+    await _assert_admin_pagination_boundary(client, admin_h, "/api/v1/admin/guides")

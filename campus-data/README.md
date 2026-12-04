@@ -25,10 +25,10 @@
 | `academic_affairs` | 教务管理 | 校历、选课、学分、考试、学籍 | 校历、选课办法、学分制规定、学籍管理规定 |
 | `student_handbook` | 学生手册 | 学生行为规范、学籍与奖惩、综合管理 | 本科生学生手册 |
 | `aid_policy` | 奖助政策 | 奖助学金、助学贷款、勤工助学 | 奖助学金政策汇编 |
-| `campus_life` | 生活服务 | 宿舍、食堂、校园卡、网络、图书馆 | 住宿须知、生活服务指南、网络接入、借阅指南 |
+| `life_service` | 生活服务 | 宿舍、食堂、校园卡、网络、图书馆 | 住宿须知、生活服务指南、网络接入、借阅指南 |
 | `service_guide` | 办事指南 | 入学报到、证明开具、缴费等办事流程 | 新生入学须知、学籍证明开具、缴费指南 |
 
-> 说明：分类编码统一采用**小写 snake_case**，与 `backend/app/cli.py` 的 4 类知识分类种子（`academic_affairs`/`student_handbook`/`aid_policy`/`campus_life`）完全对齐；`service_guide` 与业务表 `service_guides` 的办事分类口径保持一致（M02-P2-04 已对齐）。
+> 说明：分类编码统一采用**小写 snake_case**。其中 **4 类与 `backend/app/cli.py` 的 `CATEGORY_SEED` 逐字对齐**：`academic_affairs`（教务管理）/`student_handbook`（学生手册）/`aid_policy`（奖助政策）/`life_service`（生活服务）。其余 3 类（`school_overview`/`colleges`/`service_guide`）为台账扩展分类，种子暂不含，将在 **CM-AI-002 入库前**于 `CATEGORY_SEED` 补充或映射到既有分类。注意：业务 Agent 键 `campus_life`（`agent_registry`）与知识分类编码 `life_service`（`knowledge_categories`）属两套命名体系，不得混用（M02-P2-04 已修正）。
 
 ---
 
