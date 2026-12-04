@@ -36,12 +36,14 @@
 | EV-0030 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_模块自测报告.md`（基于纯净 31f36b0：12 passed / 全量 54+1 / tsc 0 / build 0） | S4-04 | 测试部署 Agent | 已归档 |
 | EV-0031 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/development-summary.md`（待 Antigravity 审查） | module-02 | 主控 Agent | 已审查（初审有条件通过，见 EV-0036） |
 | EV-0032 | 2026-12-05 | DOC | `campus-data/README.md`（20 条公开语料台账） | S4-04 线A | 测试部署 Agent | 已归档（含于 31f36b0） |
-| EV-0033 | 2026-12-05 | REQ | `01 项目需求与PRD/06_阶段5开发计划_DiffFirst.md`（阶段5计划 V1.0→V1.1 修订稿，Commit ed0a0e8 起） | 阶段5 计划 | 主控 Agent | **退回修订（V1.1 已提交复审，未批准不开发）** |
+| EV-0033 | 2026-12-05 | REQ | `01 项目需求与PRD/06_阶段5开发计划_DiffFirst.md`（阶段5计划 V1.0→V1.1 修订稿，Commit ed0a0e8 起） | 阶段5 计划 | 主控 Agent | 退回修订后 V1.1 有条件通过（见 EV-0041/EV-0042） |
 | EV-0034 | 2026-12-05 | GIT | Commit `be2f512`（module-02 审查修复：14 文件，零混入 knowledge/service.py） | 阶段4 修复 | 主控 Agent | 已归档（v0.3.1） |
 | EV-0035 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4修复_复跑报告.md`（基于纯净 be2f512：两文件 18 passed / 全量 60+1 / tsc 0 / build 0） | R4-03 | 测试部署 Agent | 已归档 |
 | EV-0036 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/initial-audit-report.md` + `fix-record.md` + `screenshots/`（初审有条件通过 4×P1+4×P2+2×P3；修复记录已出） | module-02 | Antigravity / 主控 Agent | 已归档（复测已通过，见 EV-0040） |
 | EV-0037 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S4R-module02修复任务说明.md` | R4-01~03 | 主控 Agent | 已归档 |
 | EV-0038 | 2026-12-05 | GIT | Commit `f4c0297`（独立修复：M02-P2-04 `life_service` 台账对齐修正 + M02-P1-01 列表分页回归，恰 4 文件，零混入 knowledge/service.py） | R4-04 | 主控 Agent | 已归档（v0.3.2） |
 | EV-0039 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_P1-01分页回归_purecommit报告.md`（基于纯净 f4c0297：专项 21 passed / 全量 63+1 预期） | R4-04 | 测试部署 Agent | 已归档 |
-| EV-0040 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/retest-report.md` + `screenshots/`（Antigravity 第二轮复测：**通过**，10 项全部已修复，建议验收 be2f512） | module-02 / 阶段4 | 项目负责人侧 Antigravity | 已归档（待负责人验收） |
-| EV-0041 | 2026-12-05 | DECISION | 阶段 5 计划 V1.0 顾问审查退回记录（三项开工条件：基线锁定/知识库隔离+网关防护/流式切换改待修正）；修订稿 V1.1 已提交复审 | 阶段5 计划 | 技术战略顾问 | 已记录（批准前不派发编码） |
+| EV-0040 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/retest-report.md` + `screenshots/`（Antigravity 第二轮复测：**通过**，10 项全部已修复，建议验收 be2f512） | module-02 / 阶段4 | 项目负责人侧 Antigravity | **待项目负责人正式验收** |
+| EV-0041 | 2026-12-05 | DECISION | 阶段 5 计划 V1.0 顾问审查退回记录（三项开工条件） | 阶段5 计划 | 技术战略顾问 | 已记录（已被 V1.1 修订响应） |
+| EV-0042 | 2026-12-05 | DECISION | 阶段 5 V1.1 顾问复审 #2：技术方案 **有条件通过**（不重写计划；派单前须将三条口径写入任务单；签认前不派单） | 阶段5 计划 | 技术战略顾问 | 已记录（口径已写入 EV-0043） |
+| EV-0043 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S5-阶段5任务单（待签认派发）.md`（5-A~5-D 任务单，含顾问三条强制口径：8s 首正文/30s 共享上限/四路径实际目标防护；5-C SSE 头前后边界；5-B 隔离与收口） | 阶段5 派单 | 主控 Agent | **已备，待项目负责人签认阶段 4 后派发** |
