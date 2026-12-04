@@ -30,21 +30,27 @@
 | EV-0024 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/initial-audit-report.md` + `docs/quality-audit/stage-02/initial-audit-report.md`（Antigravity 初审：不通过，P0×3/P1×6/P2×4） | module-01 / 阶段2 | 项目负责人侧 Antigravity | 已归档 |
 | EV-0025 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/fix-record.md`（P0-P2 收口修复记录） | module-01 | 主控 Agent | 已归档 |
 | EV-0026 | 2026-12-05 | GIT | Commit `8477370`（批次 A：44 文件，阶段2/3 修复专属；`git show --stat` 零混入批次 B） | 阶段2/3 修复 | 主控 Agent | 已归档 |
-| EV-0027 | 2026-12-05 | REQ | `01 项目需求与PRD/05_阶段4开发计划_DiffFirst.md`（Diff-First 计划，RFC-001/002 待顾问审） | 阶段4 计划 | 主控 Agent | 已批准并修订（CM-DIR-002） |
+| EV-0027 | 2026-12-05 | REQ | `01 项目需求与PRD/05_阶段4开发计划_DiffFirst.md`（Diff-First 计划，RFC-001/002 已批准） | 阶段4 计划 | 主控 Agent | 已批准并修订（CM-DIR-002） |
 | EV-0028 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-01/retest-report.md` + `docs/quality-audit/module-01/screenshots/`（Antigravity 第二轮复测：**通过**） | module-01 / 阶段3 | 项目负责人侧 Antigravity | 已归档（阶段3门禁关闭） |
 | EV-0029 | 2026-12-05 | GIT | Commit `31f36b0`（阶段4：7 文件纯净，零混入 knowledge/service.py） | 阶段4 | 主控 Agent | 已归档（v0.3） |
 | EV-0030 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_模块自测报告.md`（基于纯净 31f36b0：12 passed / 全量 54+1 / tsc 0 / build 0） | S4-04 | 测试部署 Agent | 已归档 |
-| EV-0031 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/development-summary.md`（待 Antigravity 审查） | module-02 | 主控 Agent | 已审查（初审有条件通过，见 EV-0036） |
+| EV-0031 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/development-summary.md` | module-02 | 主控 Agent | 已审查（复审通过，见 EV-0040） |
 | EV-0032 | 2026-12-05 | DOC | `campus-data/README.md`（20 条公开语料台账） | S4-04 线A | 测试部署 Agent | 已归档（含于 31f36b0） |
-| EV-0033 | 2026-12-05 | REQ | `01 项目需求与PRD/06_阶段5开发计划_DiffFirst.md`（阶段5计划 V1.0→V1.1 修订稿，Commit ed0a0e8 起） | 阶段5 计划 | 主控 Agent | 退回修订后 V1.1 有条件通过（见 EV-0041/EV-0042） |
+| EV-0033 | 2026-12-05 | REQ | `01 项目需求与PRD/06_阶段5开发计划_DiffFirst.md`（V1.0→V1.1 修订稿） | 阶段5 计划 | 主控 Agent | V1.1 有条件通过（见 EV-0042） |
 | EV-0034 | 2026-12-05 | GIT | Commit `be2f512`（module-02 审查修复：14 文件，零混入 knowledge/service.py） | 阶段4 修复 | 主控 Agent | 已归档（v0.3.1） |
 | EV-0035 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4修复_复跑报告.md`（基于纯净 be2f512：两文件 18 passed / 全量 60+1 / tsc 0 / build 0） | R4-03 | 测试部署 Agent | 已归档 |
-| EV-0036 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/initial-audit-report.md` + `fix-record.md` + `screenshots/`（初审有条件通过 4×P1+4×P2+2×P3；修复记录已出） | module-02 | Antigravity / 主控 Agent | 已归档（复测已通过，见 EV-0040） |
+| EV-0036 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/initial-audit-report.md` + `fix-record.md` + `screenshots/`（初审 4×P1+4×P2+2×P3，全部修复） | module-02 | Antigravity / 主控 Agent | 已归档 |
 | EV-0037 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S4R-module02修复任务说明.md` | R4-01~03 | 主控 Agent | 已归档 |
-| EV-0038 | 2026-12-05 | GIT | Commit `f4c0297`（独立修复：M02-P2-04 `life_service` 台账对齐修正 + M02-P1-01 列表分页回归，恰 4 文件，零混入 knowledge/service.py） | R4-04 | 主控 Agent | 已归档（v0.3.2） |
-| EV-0039 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_P1-01分页回归_purecommit报告.md`（基于纯净 f4c0297：专项 21 passed / 全量 63+1 预期） | R4-04 | 测试部署 Agent | 已归档 |
-| EV-0040 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/retest-report.md` + `screenshots/`（Antigravity 第二轮复测基线 `be2f512`，结论：**通过**；后续功能基线 `f4c0297` 的测试见 EV-0039） | module-02 / 阶段4 | 项目负责人侧 Antigravity | **项目负责人已正式验收**（签认及结转见 EV-0044） |
+| EV-0038 | 2026-12-05 | GIT | Commit `f4c0297`（独立修复：P2-04 台账对齐 + P1-01 分页回归，恰 4 文件） | R4-04 | 主控 Agent | 已归档（v0.3.2） |
+| EV-0039 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段4_P1-01分页回归_purecommit报告.md`（纯净 f4c0297：专项 21 passed / 全量 63+1 预期） | R4-04 | 测试部署 Agent | 已归档 |
+| EV-0040 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-02/retest-report.md` + `screenshots/`（第二轮复测：**通过**，10 项全部已修复） | module-02 / 阶段4 | 项目负责人侧 Antigravity | **项目负责人已正式验收**（签认及结转见 EV-0044） |
 | EV-0041 | 2026-12-05 | DECISION | 阶段 5 计划 V1.0 顾问审查退回记录（三项开工条件） | 阶段5 计划 | 技术战略顾问 | 已记录（已被 V1.1 修订响应） |
-| EV-0042 | 2026-12-05 | DECISION | 阶段 5 V1.1 顾问复审 #2：技术方案 **有条件通过**（不重写计划；派单前须将三条口径写入任务单；签认前不派单） | 阶段5 计划 | 技术战略顾问 | 已记录（口径已写入 EV-0043） |
-| EV-0043 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S5-阶段5任务单（待签认派发）.md`（5-A~5-D 任务单，含顾问三条强制口径：8s 首正文/30s 共享上限/四路径实际目标防护；5-C SSE 头前后边界；5-B 隔离与收口） | 阶段5 派单 | 主控 Agent | **签认条件已满足，待主控派发 5-A／5-B**；5-C／5-D 待前置验证 |
-| EV-0044 | 2026-12-05 | DECISION | 项目负责人签认阶段 4 module-02；纯净 `f4c0297` 专项 21 通过、全量 63 通过 / 1 失败（EV-0039），知识库 PATCH 失败结转 5-B；指定 `f4c0297` 为阶段 5 唯一开工基线 | 阶段4 验收 / 阶段5 基线 | 项目负责人 | **已签认并锁定基线** |
+| EV-0042 | 2026-12-05 | DECISION | 阶段 5 V1.1 顾问复审 #2：技术方案 **有条件通过**（三条口径写入任务单；签认前不派单） | 阶段5 计划 | 技术战略顾问 | 已记录（口径见 EV-0043） |
+| EV-0043 | 2026-12-05 | PROMPT | `evidence/03-agent-prompts/S5-阶段5任务单（待签认派发）.md`（5-A~5-D 任务单 + 顾问三条强制口径） | 阶段5 派单 | 主控 Agent | 已签认并执行 |
+| EV-0044 | 2026-12-05 | DECISION | 项目负责人签认阶段 4 module-02；纯净 `f4c0297` 专项 21 通过、全量 63 通过/1 失败（知识库 PATCH 结转 5-B）；指定 `f4c0297` 为阶段 5 唯一开工基线 | 阶段4 验收 / 阶段5 基线 | 项目负责人 | **已签认并锁定基线** |
+| EV-0045 | 2026-12-05 | GIT | Commit `4846177`（S5-B 知识库 `updated_at` refresh 回归修复 + PATCH 序列化用例，2 文件） | S5-B | 主控 Agent | 已归档 |
+| EV-0046 | 2026-12-05 | GIT | Commit `21e6562`（S5-A 网关锁定：`net_guard.py` + 四路径防 SSRF + 流式状态机 8s 首正文/30s 共享，5 文件） | S5-A | 主控 Agent | 已归档 |
+| EV-0047 | 2026-12-05 | GIT | Commit `f9f8922`（S5-C 对话 SSE 响应边界：流前 HTTP 包络/流后 error 帧不发 done，2 文件） | S5-C | 主控 Agent | 已归档 |
+| EV-0048 | 2026-12-05 | GIT | Commit `e08d939`（S5-D 前端 AI 页终态帧优先与 error 不误显成功，1 文件） | S5-D | 主控 Agent | 已归档 |
+| EV-0049 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段5_module03纯净回归报告.md`（基于纯净 e08d939：全量 **81 passed / 0 failed**、tsc 0、build 0；7 项无 Key 未验证如实清单） | S5-E | 测试部署 Agent | 已归档（真实端到端未验证） |
+| EV-0050 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-03/development-summary.md`（阶段 5 四条链路开发总结） | module-03 | 主控 Agent | 待 Antigravity 独立审查 |
