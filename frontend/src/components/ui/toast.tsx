@@ -112,11 +112,11 @@ function genId() {
 type ToastState = { toasts: ToastItem[] };
 type Listener = (state: ToastState) => void;
 
-const memoryState: ToastState = { toasts: [] };
+let memoryState: ToastState = { toasts: [] };
 const listeners: Listener[] = [];
 
 function dispatch(action: Action) {
-  memoryState.toasts = reducer(memoryState, action).toasts;
+  memoryState = reducer(memoryState, action);
   listeners.forEach((listener) => listener(memoryState));
 }
 
@@ -173,7 +173,7 @@ function useToast() {
         listeners.splice(index, 1);
       }
     };
-  }, [state]);
+  }, []);
 
   return {
     ...state,

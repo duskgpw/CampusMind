@@ -30,6 +30,14 @@ from app.modules.guides.schemas import (
 PUBLISHED = "PUBLISHED"
 OFFLINE = "OFFLINE"
 
+# AI 只读查询正文摘要截断长度（压缩换行以适配提示词上下文）
+_AI_EXCERPT_CHARS = 500
+
+
+def _excerpt(text: str, limit: int = _AI_EXCERPT_CHARS) -> str:
+    normalized = " ".join(text.split())
+    return normalized[:limit]
+
 
 class FaqService:
     def __init__(
@@ -59,6 +67,37 @@ class FaqService:
         )
         rows = (await self.session.execute(stmt)).scalars().all()
         return [FaqOut.model_validate(row) for row in rows]
+
+    async def list_for_ai(
+        self,
+        tenant_id: uuid.UUID,
+        keyword: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """内部只读查询：供 AI 模块按租户/关键词检索已发布 FAQ。
+
+        返回 ``[{id, title(=问题), category, summary(=答案摘要)}]``；只读，不 commit。
+        """
+        conditions = [Faq.tenant_id == tenant_id, Faq.status == PUBLISHED]
+        if keyword:
+            like = f"%{keyword}%"
+            conditions.append((Faq.question.ilike(like)) | (Faq.answer.ilike(like)))
+        stmt = (
+            select(Faq.id, Faq.question, Faq.category, Faq.answer)
+            .where(*conditions)
+            .order_by(Faq.sort_order.asc(), Faq.created_at.desc())
+            .limit(max(1, min(limit, 50)))
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            {
+                "id": str(row.id),
+                "title": row.question,
+                "category": row.category,
+                "summary": _excerpt(row.answer),
+            }
+            for row in rows
+        ]
 
     async def list_all(
         self,
@@ -117,7 +156,9 @@ class FaqService:
                 detail={"question": faq.question, "category": faq.category, "status": faq.status},
                 ip_address=ip_address,
             )
-        return FaqOut.model_validate(faq)
+        out = FaqOut.model_validate(faq)
+        await self.session.commit()
+        return out
 
     async def update(
         self,
@@ -155,7 +196,9 @@ class FaqService:
                 },
                 ip_address=ip_address,
             )
-        return FaqOut.model_validate(faq)
+        out = FaqOut.model_validate(faq)
+        await self.session.commit()
+        return out
 
     async def delete(
         self, *, faq_id: uuid.UUID, actor: User, ip_address: str | None = None
@@ -171,7 +214,7 @@ class FaqService:
                 ip_address=ip_address,
             )
         await self.session.delete(faq)
-        await self.session.flush()
+        await self.session.commit()
 
     # ---------- 内部 ----------
 
@@ -241,6 +284,45 @@ class GuideService:
             raise NotFoundError("办事指南不存在或已下架")
         return GuideOut.model_validate(guide)
 
+    async def list_for_ai(
+        self,
+        tenant_id: uuid.UUID,
+        keyword: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """内部只读查询：供 AI 模块按租户/关键词检索已发布办事指南。
+
+        返回 ``[{id, title, category, summary(=摘要或流程正文节选)}]``；只读，不 commit。
+        """
+        conditions = [ServiceGuide.tenant_id == tenant_id, ServiceGuide.status == PUBLISHED]
+        if keyword:
+            like = f"%{keyword}%"
+            conditions.append(
+                (ServiceGuide.title.ilike(like)) | (ServiceGuide.summary.ilike(like))
+            )
+        stmt = (
+            select(
+                ServiceGuide.id,
+                ServiceGuide.title,
+                ServiceGuide.category,
+                ServiceGuide.summary,
+                ServiceGuide.process_content,
+            )
+            .where(*conditions)
+            .order_by(ServiceGuide.sort_order.asc(), ServiceGuide.created_at.desc())
+            .limit(max(1, min(limit, 50)))
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            {
+                "id": str(row.id),
+                "title": row.title,
+                "category": row.category,
+                "summary": _excerpt(row.summary or row.process_content),
+            }
+            for row in rows
+        ]
+
     async def list_all(
         self,
         *,
@@ -302,7 +384,9 @@ class GuideService:
                 detail={"title": guide.title, "category": guide.category, "status": guide.status},
                 ip_address=ip_address,
             )
-        return GuideOut.model_validate(guide)
+        out = GuideOut.model_validate(guide)
+        await self.session.commit()
+        return out
 
     async def update(
         self,
@@ -348,7 +432,9 @@ class GuideService:
                 },
                 ip_address=ip_address,
             )
-        return GuideOut.model_validate(guide)
+        out = GuideOut.model_validate(guide)
+        await self.session.commit()
+        return out
 
     async def delete(
         self, *, guide_id: uuid.UUID, actor: User, ip_address: str | None = None
@@ -364,7 +450,7 @@ class GuideService:
                 ip_address=ip_address,
             )
         await self.session.delete(guide)
-        await self.session.flush()
+        await self.session.commit()
 
     # ---------- 内部 ----------
 

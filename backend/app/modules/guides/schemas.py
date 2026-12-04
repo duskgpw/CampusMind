@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class FaqCreate(BaseModel):
-    category: str = Field(min_length=1, max_length=64)
+    category: str = Field(default="常见问题", min_length=1, max_length=64)
     question: str = Field(min_length=1, max_length=500)
     answer: str = Field(min_length=1)
     sort_order: int = Field(default=0, ge=0)
@@ -39,9 +39,9 @@ class FaqOut(BaseModel):
 
 class GuideCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    category: str = Field(min_length=1, max_length=64)
+    category: str = Field(default="教务办事", min_length=1, max_length=64)
     department: str = Field(min_length=1, max_length=128)
-    target_roles: str = Field(min_length=1, max_length=64)
+    target_roles: str = Field(default="全体师生", min_length=1, max_length=64)
     summary: str | None = Field(default=None, max_length=500)
     process_content: str = Field(min_length=1)
     external_link: str | None = Field(default=None, max_length=1024)

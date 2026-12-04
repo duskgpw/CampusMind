@@ -11,7 +11,7 @@ class NoticeCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     # 通知正文限长 50000 字符（任务交付硬约束）
     content: str = Field(min_length=1, max_length=50000)
-    category: str = Field(min_length=1, max_length=64)
+    category: str = Field(default="综合通知", min_length=1, max_length=64)
     expires_at: datetime | None = None
 
 

@@ -214,6 +214,7 @@ class TicketService:
             detail={"from_status": from_status, "to_status": payload.status},
             ip_address=ip_address,
         )
+        await self.session.flush()
         await self.session.commit()
         await self.session.refresh(req)
         return req
@@ -256,6 +257,7 @@ class TicketService:
             },
             ip_address=ip_address,
         )
+        await self.session.flush()
         await self.session.commit()
         await self.session.refresh(req)
         return req

@@ -25,6 +25,14 @@ from app.modules.notices.schemas import NoticeCreate, NoticeOut, NoticeUpdate
 PUBLISHED = 'PUBLISHED'
 OFFLINE = 'OFFLINE'
 
+# AI 只读查询正文摘要截断长度（压缩换行以适配提示词上下文）
+_AI_EXCERPT_CHARS = 500
+
+
+def _excerpt(text: str, limit: int = _AI_EXCERPT_CHARS) -> str:
+    normalized = ' '.join(text.split())
+    return normalized[:limit]
+
 
 class NoticeService:
     def __init__(
@@ -77,6 +85,41 @@ class NoticeService:
         notice, author_name = row
         return self._to_out(notice, author_name)
 
+    async def list_published_for_ai(
+        self,
+        tenant_id: uuid.UUID,
+        keyword: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """内部只读查询：供 AI 模块按租户/关键词检索已发布且未过期的通知。
+
+        返回 ``[{id, title, category, summary}]``；只读，不 commit。
+        """
+        conditions = [
+            Notice.tenant_id == tenant_id,
+            Notice.status == PUBLISHED,
+            (Notice.expires_at.is_(None)) | (Notice.expires_at > func.now()),
+        ]
+        if keyword:
+            like = f'%{keyword}%'
+            conditions.append((Notice.title.ilike(like)) | (Notice.content.ilike(like)))
+        stmt = (
+            select(Notice.id, Notice.title, Notice.category, Notice.content)
+            .where(*conditions)
+            .order_by(Notice.is_pinned.desc(), Notice.published_at.desc())
+            .limit(max(1, min(limit, 50)))
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            {
+                'id': str(row.id),
+                'title': row.title,
+                'category': row.category,
+                'summary': _excerpt(row.content),
+            }
+            for row in rows
+        ]
+
     async def list_all(
         self,
         *,
@@ -124,7 +167,9 @@ class NoticeService:
         )
         self.session.add(notice)
         await self.session.flush()
-        return self._to_out(notice, actor.display_name)
+        out = self._to_out(notice, actor.display_name)
+        await self.session.commit()
+        return out
 
     async def update(self, *, notice_id: uuid.UUID, actor: User, data: NoticeUpdate, ip_address: str | None = None) -> NoticeOut:
         notice = await self._get_tenant_notice(notice_id)
@@ -175,7 +220,9 @@ class NoticeService:
             )
 
         await self.session.flush()
-        return self._to_out(notice, await self._author_name(notice.author_id))
+        out = self._to_out(notice, await self._author_name(notice.author_id))
+        await self.session.commit()
+        return out
 
     async def delete(self, *, notice_id: uuid.UUID, actor: User, ip_address: str | None = None) -> None:
         notice = await self._get_tenant_notice(notice_id)
@@ -191,7 +238,7 @@ class NoticeService:
                 detail={'title': notice.title, 'status': notice.status},
             )
         await self.session.delete(notice)
-        await self.session.flush()
+        await self.session.commit()
 
     # ---------- 内部 ----------
 
