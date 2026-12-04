@@ -49,5 +49,5 @@
 | S4-02 tickets（CM-BIZ-002） | 后端 I2 | ✅ | process/assign 审计 flush；RBAC/状态机核验全过 |
 | S4-03 前端（CM-BIZ-003/004） | 前端 D4 | ✅ | NEW-P2-01 Toast 修复；页面契约核验 + tsc 0 |
 | S4-04 纯净 Commit 实跑 | 测试部署 E3 | ✅ | 31f36b0：阶段4 12 passed；全量 54+1（1 项属阶段5）；tsc/build 0 |
-| module-02 独立审查 | Antigravity | ⏳ | 总结：docs/quality-audit/module-02/development-summary.md |
+| module-02 独立审查（初审→修复→复跑） | Antigravity / 主控 | 🔄 | 初审有条件通过（4×P1+4×P2）；修复 Commit **be2f512** 纯净复跑 18 passed；`fix-record.md` 已出，待 Antigravity 复测 |
 | P1 弹性（CM-EXT-001） | — | ⬜（不阻塞） | 教师申请审核/用量看板/教学模板 |
