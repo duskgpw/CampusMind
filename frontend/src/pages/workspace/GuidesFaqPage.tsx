@@ -237,7 +237,7 @@ function GuidesTab() {
                   <p className="rounded-md bg-muted p-3 text-sm">{selected.summary}</p>
                 )}
                 <SafeMarkdown content={selected.process_content} />
-                {selected.external_link && (
+                {selected.external_link && /^https?:\/\//i.test(selected.external_link) && (
                   <a
                     href={selected.external_link}
                     target="_blank"

@@ -6,7 +6,6 @@
 - 教师仅可编辑/删除本人通知的内容字段，触碰上下架/置顶管控字段返回 400；
 - 管理员可编辑任意通知、置顶与下架/恢复，相关写操作在调用方事务内经 AuditService 写审计日志。
 
-service 层不 commit：事务边界由路由层持有 session 统一提交。
 """
 
 import uuid
@@ -149,7 +148,7 @@ class NoticeService:
 
     # ---------- 写操作 ----------
 
-    async def create(self, *, actor: User, data: NoticeCreate) -> NoticeOut:
+    async def create(self, *, actor: User, data: NoticeCreate, ip_address: str | None = None) -> NoticeOut:
         now = datetime.now(timezone.utc)
         notice = Notice(
             tenant_id=self.tenant_id,
@@ -167,12 +166,27 @@ class NoticeService:
         )
         self.session.add(notice)
         await self.session.flush()
+        if self.audit is not None and actor.role == 'ADMIN':
+            await self.audit.log(
+                actor_id=str(actor.id),
+                action='NOTICE_CREATE',
+                target_type='notice',
+                target_id=str(notice.id),
+                detail={
+                    'title': notice.title,
+                    'category': notice.category,
+                    'status': notice.status,
+                },
+                ip_address=ip_address,
+            )
         out = self._to_out(notice, actor.display_name)
         await self.session.commit()
         return out
 
     async def update(self, *, notice_id: uuid.UUID, actor: User, data: NoticeUpdate, ip_address: str | None = None) -> NoticeOut:
         notice = await self._get_tenant_notice(notice_id)
+        if actor.role not in ('TEACHER', 'ADMIN'):
+            raise ForbiddenError('当前角色无权编辑通知')
         is_admin = actor.role == 'ADMIN'
         if not is_admin and notice.author_id != actor.id:
             raise ForbiddenError('仅可编辑本人发布的通知')
@@ -217,6 +231,7 @@ class NoticeService:
                     'before': {'status': before_status, 'is_pinned': before_pinned},
                     'after': {'status': notice.status, 'is_pinned': notice.is_pinned},
                 },
+                ip_address=ip_address,
             )
 
         await self.session.flush()
@@ -226,6 +241,8 @@ class NoticeService:
 
     async def delete(self, *, notice_id: uuid.UUID, actor: User, ip_address: str | None = None) -> None:
         notice = await self._get_tenant_notice(notice_id)
+        if actor.role not in ('TEACHER', 'ADMIN'):
+            raise ForbiddenError('当前角色无权删除通知')
         is_admin = actor.role == 'ADMIN'
         if not is_admin and notice.author_id != actor.id:
             raise ForbiddenError('仅可删除本人发布的通知')
@@ -236,6 +253,7 @@ class NoticeService:
                 target_type='notice',
                 target_id=str(notice.id),
                 detail={'title': notice.title, 'status': notice.status},
+                ip_address=ip_address,
             )
         await self.session.delete(notice)
         await self.session.commit()

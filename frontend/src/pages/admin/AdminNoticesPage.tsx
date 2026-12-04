@@ -42,6 +42,15 @@ const STATUS_BADGE: Record<NoticeStatus, { label: string; variant: 'default' | '
   OFFLINE: { label: '已下架', variant: 'secondary' },
 };
 
+/** ISO 时间串 → datetime-local 输入框值（本地时区，yyyy-MM-ddTHH:mm） */
+function toDatetimeLocal(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -59,7 +68,7 @@ interface NoticeForm {
   title: string;
   category: string;
   content: string;
-  /** yyyy-MM-dd，空串表示不过期 */
+  /** datetime-local（yyyy-MM-ddTHH:mm），空串表示不过期 */
   expires_at: string;
   is_pinned: boolean;
 }
@@ -105,7 +114,7 @@ export default function AdminNoticesPage() {
       title: notice.title,
       category: notice.category,
       content: notice.content,
-      expires_at: notice.expires_at ? notice.expires_at.slice(0, 10) : '',
+      expires_at: toDatetimeLocal(notice.expires_at),
       is_pinned: notice.is_pinned,
     });
     setEditorOpen(true);
@@ -122,7 +131,7 @@ export default function AdminNoticesPage() {
         title: form.title.trim(),
         category: form.category.trim(),
         content: form.content,
-        expires_at: form.expires_at || null,
+        expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
       };
       if (editing) {
         await updateNotice(editing.id, { ...payload, is_pinned: form.is_pinned });
@@ -340,7 +349,7 @@ export default function AdminNoticesPage() {
                 <Label htmlFor="notice-expires">过期时间（可选）</Label>
                 <Input
                   id="notice-expires"
-                  type="date"
+                  type="datetime-local"
                   value={form.expires_at}
                   onChange={(e) => setForm((f) => ({ ...f, expires_at: e.target.value }))}
                 />

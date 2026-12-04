@@ -166,3 +166,65 @@ async def test_guide_list_and_detail(client, db_session):
     detail = await client.get(f"/api/v1/guides/{guide_id}", headers=headers)
     assert detail.status_code == 200
     assert "学籍证明" in detail.json()["data"]["title"]
+
+async def test_student_cannot_patch_or_delete_notice(client, db_session):
+    """M02-P1-02：学生调用通知 PATCH/DELETE 应返回 403（路由角色守卫）。"""
+    teacher = await insert_user(db_session, email="guard-teacher@test.edu", role="TEACHER")
+    notice = await _publish_notice(client, _teacher_headers(teacher), "越权目标通知")
+
+    await register_user(client, "guard-stu@test.edu")
+    stu_h = await login_headers(client, "guard-stu@test.edu")
+
+    resp = await client.patch(
+        f"/api/v1/notices/{notice['id']}",
+        json={"title": "学生篡改"},
+        headers=stu_h,
+    )
+    assert resp.status_code == 403
+
+    resp = await client.delete(f"/api/v1/notices/{notice['id']}", headers=stu_h)
+    assert resp.status_code == 403
+
+
+async def test_demoted_teacher_cannot_patch_or_delete_own_notice(client, db_session):
+    """M02-P1-02：教师发布通知后被降级为学生，再用原令牌改/删应 403（DB 实时角色校验）。"""
+    teacher = await insert_user(db_session, email="demote-teacher@test.edu", role="TEACHER")
+    old_headers = _teacher_headers(teacher)  # 令牌角色声明仍为 TEACHER
+    notice = await _publish_notice(client, old_headers, "降级前发布的通知")
+
+    teacher.role = "STUDENT"
+    await db_session.commit()
+
+    resp = await client.patch(
+        f"/api/v1/notices/{notice['id']}",
+        json={"title": "降级后篡改"},
+        headers=old_headers,
+    )
+    assert resp.status_code == 403
+
+    resp = await client.delete(f"/api/v1/notices/{notice['id']}", headers=old_headers)
+    assert resp.status_code == 403
+
+
+async def test_guide_external_link_protocol_validation(client, db_session):
+    """M02-P2-01：external_link 仅允许 http(s)://；javascript:/ftp: 等非法协议被拒（400）。"""
+    _, admin_h = await admin_headers(db_session)
+    base = {
+        "title": "外链协议校验指南",
+        "department": "教务处",
+        "process_content": "办理流程说明。",
+    }
+
+    for bad in ("javascript:alert(1)", "ftp://example.com/file"):
+        resp = await client.post(
+            "/api/v1/admin/guides", json={**base, "external_link": bad}, headers=admin_h
+        )
+        assert resp.status_code == 400, f"{bad} 应被拒: {resp.text}"
+
+    ok = await client.post(
+        "/api/v1/admin/guides",
+        json={**base, "external_link": "https://jwc.ynufe.edu.cn/guide"},
+        headers=admin_h,
+    )
+    assert ok.status_code in (200, 201), ok.text
+    assert ok.json()["data"]["external_link"] == "https://jwc.ynufe.edu.cn/guide"

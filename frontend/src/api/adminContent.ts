@@ -4,17 +4,32 @@ import { request } from '@/api/client';
 import type { Faq, Notice, NoticeStatus, PageData, ServiceGuide } from '@/types';
 
 // §7.3 中 admin/faqs、admin/guides、admin/notices 约定为"查询全部"而非分页；
-// 对数组与分页两种 data 形态做归一化，请求侧附带大 page_size 以尽量拉取全量。
-function asList<T>(data: unknown): T[] {
-  if (Array.isArray(data)) return data as T[];
-  const page = data as Partial<PageData<T>> | null;
-  return Array.isArray(page?.items) ? (page.items as T[]) : [];
+// 后端 page_size 上限为 100（Query le=100），故按 page_size=100 循环翻页合并，兼容数组与分页两种 data 形态。
+interface ListPage<T> {
+  items: T[];
+  total: number | null;
 }
 
-function listAll<T>(path: string): Promise<T[]> {
-  return request<unknown>(path, { params: { page: 1, page_size: 1000 } }).then((data) =>
-    asList<T>(data),
-  );
+function toListPage<T>(data: unknown): ListPage<T> {
+  if (Array.isArray(data)) return { items: data as T[], total: null };
+  const page = data as Partial<PageData<T>> | null;
+  return {
+    items: Array.isArray(page?.items) ? (page.items as T[]) : [],
+    total: typeof page?.total === 'number' ? page.total : null,
+  };
+}
+
+async function listAll<T>(path: string): Promise<T[]> {
+  const items: T[] = [];
+  // 50 页 × 100 条上限，避免后端 total 异常时陷入长循环
+  for (let page = 1; page <= 50; page += 1) {
+    const { items: pageItems, total } = toListPage<T>(
+      await request<unknown>(path, { params: { page, page_size: 100 } }),
+    );
+    items.push(...pageItems);
+    if (pageItems.length === 0 || total === null || items.length >= total) break;
+  }
+  return items;
 }
 
 // ---------- 通知（§7.3 全量列表 / §5.1 写操作） ----------

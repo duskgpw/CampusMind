@@ -340,7 +340,12 @@ export default function AdminTicketsPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
-                      <Button variant="outline" size="sm" onClick={() => openAssign(req)}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openAssign(req)}
+                        disabled={req.status === 'COMPLETED' || req.status === 'REJECTED'}
+                      >
                         <UserPlus />
                         {req.assignee_name ? '改派' : '指派'}
                       </Button>

@@ -46,3 +46,5 @@ class ServiceRequestOut(BaseModel):
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    requester_name: str | None = None
+    assignee_name: str | None = None

@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_user, require_roles
+from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
 from app.models import User
@@ -31,9 +31,6 @@ admin_guides_router = APIRouter(prefix="/api/v1/admin", tags=["admin-faqs", "adm
 def _request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
 
 
 # ---------- FAQ 管理 ----------
@@ -67,7 +64,7 @@ async def admin_create_faq(
     _admin_guard: object = Depends(require_roles("ADMIN")),
 ) -> Envelope[FaqOut]:
     svc = FaqService(session, current_user.tenant_id, AuditService(session))
-    data = await svc.create(actor=current_user, data=payload, ip_address=_client_ip(request))
+    data = await svc.create(actor=current_user, data=payload, ip_address=get_client_ip(request))
     return Envelope(message="FAQ 创建成功", data=data, request_id=_request_id(request))
 
 
@@ -82,12 +79,12 @@ async def admin_update_faq(
 ) -> Envelope[FaqOut]:
     svc = FaqService(session, current_user.tenant_id, AuditService(session))
     data = await svc.update(
-        faq_id=faq_id, actor=current_user, data=payload, ip_address=_client_ip(request)
+        faq_id=faq_id, actor=current_user, data=payload, ip_address=get_client_ip(request)
     )
     return Envelope(message="FAQ 更新成功", data=data, request_id=_request_id(request))
 
 
-@admin_guides_router.delete("/faqs/{faq_id}")
+@admin_guides_router.delete("/faqs/{faq_id}", response_model=Envelope)
 async def admin_delete_faq(
     faq_id: UUID,
     request: Request,
@@ -96,7 +93,7 @@ async def admin_delete_faq(
     _admin_guard: object = Depends(require_roles("ADMIN")),
 ) -> Envelope:
     svc = FaqService(session, current_user.tenant_id, AuditService(session))
-    await svc.delete(faq_id=faq_id, actor=current_user, ip_address=_client_ip(request))
+    await svc.delete(faq_id=faq_id, actor=current_user, ip_address=get_client_ip(request))
     return Envelope(message="FAQ 删除成功", request_id=_request_id(request))
 
 
@@ -131,7 +128,7 @@ async def admin_create_guide(
     _admin_guard: object = Depends(require_roles("ADMIN")),
 ) -> Envelope[GuideOut]:
     svc = GuideService(session, current_user.tenant_id, AuditService(session))
-    data = await svc.create(actor=current_user, data=payload, ip_address=_client_ip(request))
+    data = await svc.create(actor=current_user, data=payload, ip_address=get_client_ip(request))
     return Envelope(message="办事指南创建成功", data=data, request_id=_request_id(request))
 
 
@@ -146,12 +143,12 @@ async def admin_update_guide(
 ) -> Envelope[GuideOut]:
     svc = GuideService(session, current_user.tenant_id, AuditService(session))
     data = await svc.update(
-        guide_id=guide_id, actor=current_user, data=payload, ip_address=_client_ip(request)
+        guide_id=guide_id, actor=current_user, data=payload, ip_address=get_client_ip(request)
     )
     return Envelope(message="办事指南更新成功", data=data, request_id=_request_id(request))
 
 
-@admin_guides_router.delete("/guides/{guide_id}")
+@admin_guides_router.delete("/guides/{guide_id}", response_model=Envelope)
 async def admin_delete_guide(
     guide_id: UUID,
     request: Request,
@@ -160,5 +157,5 @@ async def admin_delete_guide(
     _admin_guard: object = Depends(require_roles("ADMIN")),
 ) -> Envelope:
     svc = GuideService(session, current_user.tenant_id, AuditService(session))
-    await svc.delete(guide_id=guide_id, actor=current_user, ip_address=_client_ip(request))
+    await svc.delete(guide_id=guide_id, actor=current_user, ip_address=get_client_ip(request))
     return Envelope(message="办事指南删除成功", request_id=_request_id(request))

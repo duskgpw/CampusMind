@@ -20,15 +20,15 @@
 
 | 分类编码 | 分类名称 | 覆盖内容 | 主要对应文档 |
 | --- | --- | --- | --- |
-| `SCHOOL_OVERVIEW` | 学校概况 | 学校简介、历史沿革、办学定位、组织机构 | 学校简介、历史沿革 |
-| `COLLEGES` | 学院院系 | 学院/系/专业设置、各学院简介 | 院系设置、学院介绍、专业目录 |
-| `ACADEMIC_AFFAIRS` | 教务管理 | 校历、选课、学分、考试、学籍 | 校历、选课办法、学分制规定、学籍管理规定 |
-| `STUDENT_HANDBOOK` | 学生手册 | 学生行为规范、学籍与奖惩、综合管理 | 本科生学生手册 |
-| `FINANCIAL_AID` | 奖助政策 | 奖助学金、助学贷款、勤工助学 | 奖助学金政策汇编 |
-| `CAMPUS_LIFE` | 生活服务 | 宿舍、食堂、校园卡、网络、图书馆 | 住宿须知、生活服务指南、网络接入、借阅指南 |
-| `SERVICE_GUIDE` | 办事指南 | 入学报到、证明开具、缴费等办事流程 | 新生入学须知、学籍证明开具、缴费指南 |
+| `school_overview` | 学校概况 | 学校简介、历史沿革、办学定位、组织机构 | 学校简介、历史沿革 |
+| `colleges` | 学院院系 | 学院/系/专业设置、各学院简介 | 院系设置、学院介绍、专业目录 |
+| `academic_affairs` | 教务管理 | 校历、选课、学分、考试、学籍 | 校历、选课办法、学分制规定、学籍管理规定 |
+| `student_handbook` | 学生手册 | 学生行为规范、学籍与奖惩、综合管理 | 本科生学生手册 |
+| `aid_policy` | 奖助政策 | 奖助学金、助学贷款、勤工助学 | 奖助学金政策汇编 |
+| `campus_life` | 生活服务 | 宿舍、食堂、校园卡、网络、图书馆 | 住宿须知、生活服务指南、网络接入、借阅指南 |
+| `service_guide` | 办事指南 | 入学报到、证明开具、缴费等办事流程 | 新生入学须知、学籍证明开具、缴费指南 |
 
-> 说明：`ACADEMIC_AFFAIRS` / `STUDENT_HANDBOOK` / `FINANCIAL_AID` / `CAMPUS_LIFE` 直接对应 AI 架构中 `academic` 与 `campus_life` Agent 的检索分类；`SERVICE_GUIDE` 与业务表 `service_guides` 的办事分类（教务办事/学工/财务/后勤/图书网络）保持一致口径。
+> 说明：分类编码统一采用**小写 snake_case**，与 `backend/app/cli.py` 的 4 类知识分类种子（`academic_affairs`/`student_handbook`/`aid_policy`/`campus_life`）完全对齐；`service_guide` 与业务表 `service_guides` 的办事分类口径保持一致（M02-P2-04 已对齐）。
 
 ---
 

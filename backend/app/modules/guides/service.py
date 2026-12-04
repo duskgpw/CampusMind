@@ -4,7 +4,6 @@
 指南列表分页并支持 category/keyword 过滤。管理端（§7.3）全量 CRUD 与上下架，
 全部写操作在调用方事务内经 AuditService 写审计日志（§7 全局规则）。
 
-service 层不 commit：事务边界由路由层持有 session 统一提交。
 """
 
 import uuid
@@ -298,7 +297,10 @@ class GuideService:
         if keyword:
             like = f"%{keyword}%"
             conditions.append(
-                (ServiceGuide.title.ilike(like)) | (ServiceGuide.summary.ilike(like))
+                (ServiceGuide.title.ilike(like))
+                | (ServiceGuide.summary.ilike(like))
+                | (ServiceGuide.process_content.ilike(like))
+                | (ServiceGuide.department.ilike(like))
             )
         stmt = (
             select(
@@ -463,7 +465,10 @@ class GuideService:
         if keyword:
             like = f"%{keyword}%"
             conditions.append(
-                (ServiceGuide.title.ilike(like)) | (ServiceGuide.summary.ilike(like))
+                (ServiceGuide.title.ilike(like))
+                | (ServiceGuide.summary.ilike(like))
+                | (ServiceGuide.process_content.ilike(like))
+                | (ServiceGuide.department.ilike(like))
             )
 
     async def _get_tenant_guide(self, guide_id: uuid.UUID) -> ServiceGuide:

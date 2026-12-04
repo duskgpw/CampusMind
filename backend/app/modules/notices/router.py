@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_user, require_roles
+from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
 from app.models import User
@@ -25,9 +25,6 @@ router = APIRouter(prefix="/api/v1/notices", tags=["notices"])
 def _request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
 
 
 @router.get("", response_model=Envelope[PageData[NoticeOut]])
@@ -67,8 +64,10 @@ async def create_notice(
     current_user: User = Depends(get_current_user),
     _publisher_guard: object = Depends(require_roles("TEACHER", "ADMIN")),
 ) -> Envelope[NoticeOut]:
-    svc = NoticeService(session, current_user.tenant_id)
-    data = await svc.create(actor=current_user, data=payload)
+    svc = NoticeService(session, current_user.tenant_id, AuditService(session))
+    data = await svc.create(
+        actor=current_user, data=payload, ip_address=get_client_ip(request)
+    )
     return Envelope(
         message="通知发布成功", data=data, request_id=_request_id(request)
     )
@@ -81,6 +80,7 @@ async def update_notice(
     request: Request,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _publisher_guard: object = Depends(require_roles("TEACHER", "ADMIN")),
 ) -> Envelope[NoticeOut]:
     # 管理员的编辑/置顶/下架/恢复在事务内写审计；教师编辑本人通知不写审计
     svc = NoticeService(session, current_user.tenant_id, AuditService(session))
@@ -88,22 +88,23 @@ async def update_notice(
         notice_id=notice_id,
         actor=current_user,
         data=payload,
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
     )
     return Envelope(
         message="通知更新成功", data=data, request_id=_request_id(request)
     )
 
 
-@router.delete("/{notice_id}")
+@router.delete("/{notice_id}", response_model=Envelope)
 async def delete_notice(
     notice_id: UUID,
     request: Request,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _publisher_guard: object = Depends(require_roles("TEACHER", "ADMIN")),
 ) -> Envelope:
     svc = NoticeService(session, current_user.tenant_id, AuditService(session))
     await svc.delete(
-        notice_id=notice_id, actor=current_user, ip_address=_client_ip(request)
+        notice_id=notice_id, actor=current_user, ip_address=get_client_ip(request)
     )
     return Envelope(message="通知删除成功", request_id=_request_id(request))

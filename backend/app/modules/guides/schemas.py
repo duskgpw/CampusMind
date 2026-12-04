@@ -4,7 +4,19 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _normalize_external_link(value: str | None) -> str | None:
+    """外链仅允许 http(s)://，空串归 None；用于防止 javascript: 等协议注入。"""
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if not (stripped.startswith("http://") or stripped.startswith("https://")):
+        raise ValueError("external_link 仅允许以 http:// 或 https:// 开头的 URL")
+    return stripped
 
 
 class FaqCreate(BaseModel):
@@ -48,6 +60,11 @@ class GuideCreate(BaseModel):
     sort_order: int = Field(default=0, ge=0)
     status: Literal["PUBLISHED", "OFFLINE"] = "PUBLISHED"
 
+    @field_validator("external_link")
+    @classmethod
+    def _validate_external_link(cls, value: str | None) -> str | None:
+        return _normalize_external_link(value)
+
 
 class GuideUpdate(BaseModel):
     # summary / external_link 依据 model_fields_set 判定，显式传 null 表示清除；其余「None = 不修改」
@@ -60,6 +77,11 @@ class GuideUpdate(BaseModel):
     external_link: str | None = Field(default=None, max_length=1024)
     sort_order: int | None = Field(default=None, ge=0)
     status: Literal["PUBLISHED", "OFFLINE"] | None = None
+
+    @field_validator("external_link")
+    @classmethod
+    def _validate_external_link(cls, value: str | None) -> str | None:
+        return _normalize_external_link(value)
 
 
 class GuideOut(BaseModel):
