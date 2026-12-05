@@ -1,6 +1,6 @@
 # CampusMind 任务看板（task-board.md）
 
-- 更新：2026-12-05（阶段 1-4 已验收；阶段 5 代码/证据齐备待真实联调；**阶段 6 module-04 已验收**（e846014）；**阶段 7 Step1 完成**（路由修复 c7aee50 + 并发/安全/worker/E2E，纯净 127/0），Step2 待真实 Key、语料待联网补采）
+- 更新：2026-12-05（阶段 1-4 已验收；阶段 5 代码/证据齐备待真实联调；**阶段 6 module-04 已验收**（e846014）；**阶段 7 Step1 完成 + Step2 环境就绪**（路由修复 c7aee50 + 测试 9d044eb + 全栈 7 分类 4 指南 c3346ca，纯净 127/0），待负责人填 Key 与投语料）
 - **审查门禁（V1.1 生效）**：自阶段 3 起每个 CM-* 模块任务完成后，必须先通过「Antigravity 独立审查 → CodeArts 修复 → Antigravity 复测」并由项目负责人验收，才可标记完成；审查记录存 `docs/quality-audit/module-NN/`。
 - 状态：`✅ 已完成` / `🔄 进行中` / `⬜ 待启动` / `⛔ 阻塞`
 
@@ -78,15 +78,16 @@
 | module-04 独立审查 | ✅ **项目负责人已验收（2026-12-05）** | 修复链 `3e17ed8`→`e846014`；轻量复测通过 + 顾问独立复核 100% 绿灯（专项 27 passed/全量 116 passed/tsc+vite 0）；最终基线 `e846014` 纯净全量 **118/0**（EV-0071） |
 | 真实模型/Embedding 端到端 | ⚠️ 未验证 | 全阶段共同遗留（待负责人配 Key），不得据此签收 |
 
-## 阶段 7：全链路测试与 AI 评测（Step1 已完成，Step2 待真实 Key）
+## 阶段 7：全链路测试与 AI 评测（Step2 环境就绪，待 Key 与语料）
 
 | 事项 | 状态 | 说明 |
 |---|---|---|
 | Step1 路由修复（Q18/Q30） | ✅ | `c7aee50`：多轮指代旁路修复 + SERVICE_GUIDE×LIFE→service+campus_life + 七分类 Prompt + 3 回归 |
 | Step1 并发/安全测试 | ✅ | `9d044eb` `test_stage7_qa` **6 passed**：10 独立账号并发零 429/5xx、单账号第 7 次 429、403、跨用户隔离、单号并发唯一（EV-0076） |
 | Step1 worker + E2E | ✅ | worker ARQ 注册 `process_document` 并连 Redis；Playwright 三态 `ALL_STATES_DONE ok` |
-| Step1 语料采集 | ⚠️ **0/20（网络受限）** | `*.ynufe.edu.cn` 沙箱与宿主出口均阻断（ECONNRESET）；已如实标注待联网补采；扫描件负例 PDF 已合成 |
-| Step2 32 题真实评测 + 阶段5遗留 7 项核销 | ⏸ 待真实 Key | 需 DeepSeek+百炼 Key；后台建 `school_overview`/`colleges`/`service_guides` 后入库 |
+| Step1 语料采集 | ⚠️ **0/20（网络受限）** | `*.ynufe.edu.cn` 沙箱与宿主出口均阻断（ECONNRESET）；待联网补采；扫描件负例 PDF 已合成 |
+| **Step2 环境就绪（第一棒）** | ✅ | `c3346ca`：真实全栈 **api:8000 + worker(ARQ) + web:5173**（禁 mock）Up；**7 分类 + 4 办事指南**幂等预置；管理员 `admin@ynufe.edu.cn / Admin123456`；`scripts/ingest_campus_data.py` 就绪；health healthy（EV-0079） |
+| Step2 32 题真实评测 + 阶段5遗留 7 项核销 | ⏸ 待负责人 | 负责人填 DeepSeek+百炼 3 条 Key + 投语料至 `campus-data/files/` → 主控一键 ingest + 32 题评测 |
 | 阶段 8 部署与比赛材料 | ⬜ 未启动 | 部署加固 `c8ec0fe`；选型 DeepSeek+百炼+香港 4C8G 免备案（ADR-009） |
 
 ## 部署底座加固（阶段 8 前置，2026-12-05）

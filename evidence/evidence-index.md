@@ -81,3 +81,5 @@
 | EV-0075 | 2026-12-05 | GIT | Commit `9d044eb`（阶段7 Q7-B Step1：test_stage7_qa.py 6 用例 + worker ARQ 验证 + 语料采集说明&扫描件负例 + E2E 三态刷新 + 计划/放行指令归档） | Q7-B | 主控 Agent | 已归档 |
 | EV-0076 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段7_Step1_进展报告.md`（6 passed：10 独立账号并发零 429/5xx、单账号第7次429、403、跨用户隔离、单号并发唯一；worker 注册 process_document 连 Redis；E2E ALL_STATES_DONE ok；**语料 0/20：*.ynufe.edu.cn 沙箱与宿主出口均阻断 ECONNRESET**，如实待联网补采；扫描件负例已合成） | Q7-B | 测试部署 Agent | 已归档（语料网络受限） |
 | EV-0077 | 2026-12-05 | TEST | 纯净 `9d044eb` 全量复跑（主控实跑）：**127 passed / 0 failed，EXIT=0**（118+3 Q7-A+6 Q7-B） | 阶段7 Step1 | 主控 Agent | 已归档 |
+| EV-0078 | 2026-12-05 | GIT | Commit `c3346ca`（阶段7 Step2 环境就绪：seed_admin.py / seed_categories_guides.py / ingest_campus_data.py + 就绪报告；真实全栈 api+worker+web 禁 mock；7 分类 + 4 办事指南幂等） | Q7-C | 主控 Agent | 已归档 |
+| EV-0079 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段7_Step2_环境就绪报告.md`（health healthy db/redis up；前端/登录/静态 200；分类 7/指南 4 均 PUBLISHED；worker ARQ 连 Redis；三容器 Up 保持；限制：无 Key 真实端到端未验证、语料未落盘 0/20） | Q7-C | 测试部署 Agent | 已归档（环境就绪，待 Key+语料） |
