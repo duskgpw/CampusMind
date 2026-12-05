@@ -61,3 +61,9 @@
 | EV-0055 | 2026-12-05 | GIT | Commit `82da436`（S5F-2：E2E 三态取证框架 + 6 截图 + 运行手册 + 证据报告，services mock LLM） | S5F-2 | 主控 Agent | 已归档 |
 | EV-0056 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段5_三态页面证据报告.md` + `evidence/07-feature-screenshots/stage5_three_states/`（Playwright 真机：ALL_STATES_DONE ok=True；state1/2/3 全绿含流式部分正文可见） | S5F-2 | 主控 Agent | 已归档（离线 mock；真实联调未验证） |
 | EV-0057 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-03/retest-report.md`（独立复测：3×P1 代码+离线回归 **通过**；专项 39/39、全量 89/89；阶段 5 维持未验收，待真实联调与页面证据） | module-03 | WorkBuddy 审查 | 已归档（页面证据已由 EV-0056 补齐） |
+| EV-0058 | 2026-12-05 | GIT | Commit `b352887`（阶段6 代码：19 文件 +2951/-38，零混越界：agents registry/orchestrator/admin API + 3 专业 Skill + intent/service + 前端 Agent 页） | S6-A/B/C | 主控 Agent | 已归档（v0.4） |
+| EV-0059 | 2026-12-05 | GIT | Commit `115452e`（阶段6 五案例测试 test_agents_cases.py + 阶段6 自测报告） | S6-D | 主控 Agent | 已归档 |
+| EV-0060 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段6_模块自测报告.md`（五案例 5/5；工作树全量 111 passed/0 failed） | S6-D | 测试部署 Agent | 已归档 |
+| EV-0061 | 2026-12-05 | TEST | 纯净 `115452e` 全量复跑（`git archive` 隔离，主控实跑）：**111 passed / 0 failed，EXIT=0** | S6-D | 主控 Agent | 已归档 |
+| EV-0062 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-04/development-summary.md`（阶段6 五类 Agent+管理后台开发总结） | module-04 | 主控 Agent | 待 Antigravity 独立审查 |
+| EV-0063 | 2026-12-05 | REQ | `01 项目需求与PRD/07_阶段6开发计划_DiffFirst.md` + `evidence/03-agent-prompts/S6-阶段6任务说明.md`（Commit ab87536） | 阶段6 计划 | 主控 Agent | 已归档 |

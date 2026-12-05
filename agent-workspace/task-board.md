@@ -1,6 +1,6 @@
 # CampusMind 任务看板（task-board.md）
 
-- 更新：2026-12-05（阶段 4 已验收；阶段 5 四条链路开发完成并通过纯净收口回归，待 module-03 审查与真实端到端）
+- 更新：2026-12-05（阶段 4 已验收；阶段 5 复测通过+三态证据已补待真实联调；阶段 6 五类Agent+Agent管理后台开发完成待 module-04 审查）
 - **审查门禁（V1.1 生效）**：自阶段 3 起每个 CM-* 模块任务完成后，必须先通过「Antigravity 独立审查 → CodeArts 修复 → Antigravity 复测」并由项目负责人验收，才可标记完成；审查记录存 `docs/quality-audit/module-NN/`。
 - 状态：`✅ 已完成` / `🔄 进行中` / `⬜ 待启动` / `⛔ 阻塞`
 
@@ -66,3 +66,13 @@
 | S5-E 纯净收口回归 | ✅ | `e08d939`：全量 **81 passed / 0 failed**、tsc/build 0（EV-0049） |
 | 真实模型/Embedding 端到端 | ⚠️ 未验证 | 无 API Key → **不得据此签收**（7 项未验证清单见 S5-E 报告） |
 | module-03 独立审查 | 🔄 复测通过 → 待真实联调与负责人终验 | 复测：3×P1 代码+离线回归通过（专项 39/39、全量 89/89）；**页面三态证据已补**（Playwright：ALL_STATES_DONE ok=True，state1/2/3 全绿含流式部分正文可见，截图 6 张，EV-0056）；前端中断原因区分 `297333d`；真实模型/Embedding 端到端**仍待 Key**（未验证，不得签收） |
+## 阶段 6：五类业务 Agent 系统与 Agent 管理后台（module-04，开发完成待独立审查）
+
+| 事项 | 状态 | 说明 |
+|---|---|---|
+| S6-A Agent 调度与执行日志 | ✅ | `b352887`：AgentRegistryService(DB 驱动) + AgentOrchestrator(单/顺序/并行≤2、轮次≤3、日志单事务) + 3 专业 Skill + service 增量；专项 8 passed |
+| S6-B Agent 管理 API（§8） | ✅ | `b352887`：8 端点 + 内置保护/master 禁禁 + 审计 + main.py 装配；专项 9 passed |
+| S6-C Agent 管理页 + 对话展示 | ✅ | `b352887`：AdminAgentsPage + 导航/路由 + ChatPage agents_involved；tsc/build 0 |
+| S6-D 五案例验证 | ✅ | `115452e`：campus_qa/academic/campus_life/service/多Agent顺序 **5/5**；工作树与纯净 `115452e` 全量均 **111 passed/0 failed** |
+| module-04 独立审查 | ⏳ 待组织 | 总结：`docs/quality-audit/module-04/development-summary.md`；建议含 Agent 管理页浏览器实测 |
+| 真实模型/Embedding 端到端 | ⚠️ 未验证 | 全阶段共同遗留（待负责人配 Key），不得据此签收 |
