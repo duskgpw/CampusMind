@@ -75,7 +75,7 @@
 | S6-B Agent 管理 API（§8） | ✅ | `b352887`：8 端点 + 内置保护/master 禁禁 + 审计 + main.py 装配；专项 9 passed |
 | S6-C Agent 管理页 + 对话展示 | ✅ | `b352887`：AdminAgentsPage + 导航/路由 + ChatPage agents_involved；tsc/build 0 |
 | S6-D 五案例验证 | ✅ | `115452e`：campus_qa/academic/campus_life/service/多Agent顺序 **5/5**；工作树与纯净 `115452e` 全量均 **111 passed/0 failed** |
-| module-04 独立审查 | ⏳ 待组织 | 总结：`docs/quality-audit/module-04/development-summary.md`；建议含 Agent 管理页浏览器实测 |
+| module-04 独立审查 | 🔄 初审有条件通过(3×P1+1×P2+4×P3) → 修复 `3e17ed8` 待复测 | 修复：并行会话隔离/禁用降级GENERAL/顺序全失败FAILED/整任务超时/前端P3；专项 22 passed、**纯净 116/0**、tsc/build 0；`fix-record.md` 已出 |
 | 真实模型/Embedding 端到端 | ⚠️ 未验证 | 全阶段共同遗留（待负责人配 Key），不得据此签收 |
 
 ## 部署底座加固（阶段 8 前置，2026-12-05）

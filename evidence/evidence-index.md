@@ -69,3 +69,6 @@
 | EV-0063 | 2026-12-05 | REQ | `01 项目需求与PRD/07_阶段6开发计划_DiffFirst.md` + `evidence/03-agent-prompts/S6-阶段6任务说明.md`（Commit ab87536） | 阶段6 计划 | 主控 Agent | 已归档 |
 | EV-0064 | 2026-12-05 | GIT | Commit `c8ec0fe`（部署底座加固：Caddyfile `root * /srv/frontend` P0 修复 / net_guard `trust_env=False` 禁代理绕过 / DB 连接池 20+20；caddy validate 通过、回归 39 passed） | 部署加固 | 主控 Agent | 已归档 |
 | EV-0065 | 2026-12-05 | DEPLOY | `evidence/09-cloud-deployment/部署选型与加固记录_DeepSeek_百炼_香港.md`（DeepSeek deepseek-chat + 百炼 qwen-plus/text-embedding-v3 + 华为云香港免备案节点；上云核销清单） | 阶段8前置 | 主控 Agent | 已归档（真实端到端待 Key/上云） |
+| EV-0066 | 2026-12-05 | GIT | Commit `3e17ed8`（module-04 修复：P1-01并行会话隔离/P1-02禁用降级GENERAL/P1-03顺序全失败FAILED/P2-01整任务超时/P3 前后端，6 文件 +350/-15） | R6-01/02 | 主控 Agent | 已归档 |
+| EV-0067 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-04/fix-record.md`（P1×3/P2×1/P3×4 逐条修复映射 + 真实回归） | module-04 | 主控 Agent | 修复完成待复测 |
+| EV-0068 | 2026-12-05 | TEST | 纯净 `3e17ed8` 全量复跑（主控实跑）：**116 passed / 0 failed，EXIT=0**（较 111 增 5 回归用例）；专项 22 passed | R6-01 | 主控 Agent | 已归档 |
