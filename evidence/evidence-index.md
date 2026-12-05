@@ -67,3 +67,5 @@
 | EV-0061 | 2026-12-05 | TEST | 纯净 `115452e` 全量复跑（`git archive` 隔离，主控实跑）：**111 passed / 0 failed，EXIT=0** | S6-D | 主控 Agent | 已归档 |
 | EV-0062 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-04/development-summary.md`（阶段6 五类 Agent+管理后台开发总结） | module-04 | 主控 Agent | 待 Antigravity 独立审查 |
 | EV-0063 | 2026-12-05 | REQ | `01 项目需求与PRD/07_阶段6开发计划_DiffFirst.md` + `evidence/03-agent-prompts/S6-阶段6任务说明.md`（Commit ab87536） | 阶段6 计划 | 主控 Agent | 已归档 |
+| EV-0064 | 2026-12-05 | GIT | Commit `c8ec0fe`（部署底座加固：Caddyfile `root * /srv/frontend` P0 修复 / net_guard `trust_env=False` 禁代理绕过 / DB 连接池 20+20；caddy validate 通过、回归 39 passed） | 部署加固 | 主控 Agent | 已归档 |
+| EV-0065 | 2026-12-05 | DEPLOY | `evidence/09-cloud-deployment/部署选型与加固记录_DeepSeek_百炼_香港.md`（DeepSeek deepseek-chat + 百炼 qwen-plus/text-embedding-v3 + 华为云香港免备案节点；上云核销清单） | 阶段8前置 | 主控 Agent | 已归档（真实端到端待 Key/上云） |

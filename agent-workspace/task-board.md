@@ -77,3 +77,11 @@
 | S6-D 五案例验证 | ✅ | `115452e`：campus_qa/academic/campus_life/service/多Agent顺序 **5/5**；工作树与纯净 `115452e` 全量均 **111 passed/0 failed** |
 | module-04 独立审查 | ⏳ 待组织 | 总结：`docs/quality-audit/module-04/development-summary.md`；建议含 Agent 管理页浏览器实测 |
 | 真实模型/Embedding 端到端 | ⚠️ 未验证 | 全阶段共同遗留（待负责人配 Key），不得据此签收 |
+## 部署底座加固（阶段 8 前置，2026-12-05）
+
+| 事项 | 状态 | 说明 |
+|---|---|---|
+| Caddyfile root P0 修复 | ✅ | `c8ec0fe`：`root * /srv/frontend`；`caddy validate` Valid（修复公网首页 100% 404） |
+| net_guard 禁环境代理 | ✅ | `trust_env=False`（防 HTTP(S)_PROXY 绕过 SSRF 目标绑定）；回归 39 passed |
+| DB 连接池扩容 | ✅ | `pool_size=20, max_overflow=20, pool_timeout=30`（承载 25 路并发 SSE） |
+| 真实选型与上云清单 | ✅ | `evidence/09-cloud-deployment/部署选型与加固记录_DeepSeek_百炼_香港.md`（DeepSeek `deepseek-chat` 主 + 百炼 `qwen-plus` 备/`text-embedding-v3` 1024 维 + 华为云香港 4C8G 免备案） |
