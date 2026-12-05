@@ -248,7 +248,9 @@ async def resolve_safe_target(url: str) -> SafeTarget:
 
 def build_safe_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     """受控 httpx 客户端：禁止跟随重定向；可注入传输替身用于离线测试。"""
-    return httpx.AsyncClient(follow_redirects=False, transport=transport)
+    # 受控出站：trust_env=False 禁用环境变量代理（HTTP(S)_PROXY/ALL_PROXY），否则代理会接管实际连接，
+    # 使“连接目标绑定校验 IP”失效（代理/DNS 绕过 SSRF 防护）。
+    return httpx.AsyncClient(follow_redirects=False, transport=transport, trust_env=False)
 
 
 async def prepare_safe_request(

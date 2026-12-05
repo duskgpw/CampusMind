@@ -29,8 +29,11 @@
 	}
 
 	# SPA：静态资源 + 前端路由回退 index.html
+	# P0 修复：必须显式 root 指向挂载的前端构建产物（docker-compose.prod.yml → /srv/frontend:ro），
+	# 否则 file_server/try_files 找不到文件，公网首页与静态资源将 100% 返回 404。
 	handle {
 		encode gzip
+		root * /srv/frontend
 		try_files {path} /index.html
 		file_server
 	}
