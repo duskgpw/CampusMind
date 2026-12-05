@@ -264,7 +264,7 @@ async def test_stream_failure_after_body_emits_error_frame_no_done(
 async def test_stream_failure_zero_body_after_headers_emits_error_frame(
     client, db_session, monkeypatch
 ):
-    """响应头已发送但尚未输出正文即失败 → 仍仅 error 帧（无 delta、无 done）。"""
+    """响应头已发送但尚未输出正文即失败 → 仅 error 帧（无 delta、无 done）。"""
     from app.common.exceptions import AiProviderUnavailableError
     from app.modules.ai_gateway.gateway import LLMGateway
 
@@ -297,3 +297,63 @@ async def test_stream_failure_zero_body_after_headers_emits_error_frame(
     assert names[-1] == "error"
     assert _delta_text(events) == ""  # 零正文
     assert dict(events)["error"]["code"] == "AI_PROVIDER_UNAVAILABLE"
+
+
+# ---------- Q7-A 路由边界回归（Q18 多轮指代旁路 / Q30 SERVICE_GUIDE 复合推导） ----------
+
+
+async def test_q18_multi_turn_pronoun_bypasses_quick_route():
+    """多轮短问句含指代词 → 跳过 quick_route，交由 LLM 改写（rewritten 非原句）。"""
+    from types import SimpleNamespace
+
+    from app.modules.chat.intent_router import route_intent
+
+    class _StubGateway:
+        def __init__(self):
+            self.calls = 0
+
+        async def chat_completion(self, *, messages, **kwargs):
+            self.calls += 1
+            return SimpleNamespace(
+                content=json.dumps(
+                    {"intent": "CAMPUS_RAG", "rewritten_query": "复学办理流程"},
+                    ensure_ascii=False,
+                )
+            )
+
+    history = [
+        SimpleNamespace(role="user", content="我想咨询休学相关事宜"),
+        SimpleNamespace(role="assistant", content="休学需先提交申请材料"),
+    ]
+    content = "那复学怎么办？"  # 含"复学/怎么办"本会命中 SERVICE_GUIDE 快速通道
+
+    gateway = _StubGateway()
+    decision = await route_intent(gateway=gateway, history=history, content=content)
+    assert gateway.calls == 1  # 走了 LLM 改写路径
+    assert decision.rewritten_query != content  # 非原样返回
+
+    # 单轮（无历史）行为不变：同样内容仍走快速通道，不调用 LLM
+    single_gateway = _StubGateway()
+    single_decision = await route_intent(
+        gateway=single_gateway, history=[], content=content
+    )
+    assert single_gateway.calls == 0
+    assert single_decision.rewritten_query == content
+
+
+async def test_q30_derive_plan_service_guide_life():
+    """SERVICE_GUIDE 命中生活关键词 → ["service","campus_life"] SEQUENTIAL。"""
+    from app.modules.chat.intent_router import derive_plan
+
+    agents, mode = derive_plan("SERVICE_GUIDE", "食堂饭卡充值怎么办理？")
+    assert agents == ["service", "campus_life"]
+    assert mode == "SEQUENTIAL"
+
+
+async def test_q30_derive_plan_service_guide_academic():
+    """SERVICE_GUIDE 命中教务关键词 → 保持 ["academic","service"] SEQUENTIAL。"""
+    from app.modules.chat.intent_router import derive_plan
+
+    agents, mode = derive_plan("SERVICE_GUIDE", "休学手续怎么办理？")
+    assert agents == ["academic", "service"]
+    assert mode == "SEQUENTIAL"

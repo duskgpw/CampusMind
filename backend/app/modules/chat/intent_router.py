@@ -1,6 +1,6 @@
 """Hybrid 意图路由（ARCHITECTURE.md §7.1）：关键词快速通道 + 结合最近 4 轮上下文的轻量 LLM 分类。
 
-输出五类 intent 与补全指代后的改写检索词（rewritten_query）；
+输出七类 intent 与补全指代后的改写检索词（rewritten_query）；
 LLM 分类失败或输出不合法时确定性兜底（GENERAL）。分类调用 usage_type='INTENT_ROUTER'，
 不占当日 CHAT 额度。
 """
@@ -82,6 +82,21 @@ class IntentDecision:
     execution_mode: str | None = None
 
 
+# 多轮指代旁路（Q18）：history 非空且短问题含指代词时，跳过快速通道交 LLM 改写
+PRONOUN_HINTS = ("它", "这个", "该", "那", "上面")
+QUICK_ROUTE_PRONOUN_MAX_LEN = 30
+
+
+def _should_bypass_quick_route(history: list, content: str) -> bool:
+    """多轮短问句含指代词 → 需要结合上下文消解，跳过关键词快速通道。"""
+    if not history:
+        return False
+    stripped = content.strip()
+    if len(stripped) >= QUICK_ROUTE_PRONOUN_MAX_LEN:
+        return False
+    return any(p in stripped for p in PRONOUN_HINTS)
+
+
 def quick_route(content: str) -> str | None:
     """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
     haystack = content.strip().lower()
@@ -113,6 +128,8 @@ def derive_plan(intent_type: str, content: str) -> tuple[list[str], str]:
         haystack = content.strip().lower()
         if any(k in haystack for k in ACADEMIC_KEYWORDS):
             return ["academic", "service"], "SEQUENTIAL"
+        if any(k in haystack for k in LIFE_KEYWORDS):
+            return ["service", "campus_life"], "SEQUENTIAL"
         return ["service"], "SINGLE"
     return [], "SINGLE"
 
@@ -125,7 +142,7 @@ async def route_intent(
     guide_context=None,
 ) -> IntentDecision:
     """结合最近 4 轮上下文路由意图：优先关键词快速通道，未命中走轻量 LLM 分类。"""
-    quick = quick_route(content)
+    quick = None if _should_bypass_quick_route(history, content) else quick_route(content)
     if quick is not None:
         agents, mode = derive_plan(quick, content)
         return IntentDecision(
