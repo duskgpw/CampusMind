@@ -29,12 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AppError, NotFoundError
 from app.modules.ai_gateway.gateway import LLMGateway
+from app.modules.chat.agents.orchestrator import AgentOrchestrator
 from app.modules.chat.intent_router import IntentDecision, route_intent
 from app.modules.chat.models import Conversation, Message
 from app.modules.chat.prompts import TITLE_SYSTEM_PROMPT
 from app.modules.chat.schemas import ChatMessageData, MessageCreate, MessageOut
-from app.modules.chat.skills import get_skill_registry
-from app.modules.chat.skills.base import SkillContext, StreamEvent
+from app.modules.chat.skills.base import StreamEvent
 from app.modules.guides.models import ServiceGuide
 from app.modules.knowledge.retriever import KnowledgeRetriever, RetrievedChunk
 from app.modules.quotas.service import QuotaService
@@ -350,6 +350,16 @@ async def _run_chat_pipeline(
     await session.commit()
     await session.refresh(user_message)
 
+    # Master 调度计划（用于 meta.agents 可选字段；执行由 orchestrator 完成）
+    orchestrator = AgentOrchestrator(
+        session=session,
+        tenant_id=str(tenant.id),
+        user=user,
+        conversation=conversation,
+        gateway=gateway,
+    )
+    plan = await orchestrator.resolve_plan(intent, payload.content)
+
     stage = "retrieving_knowledge" if intent.intent_type in RETRIEVAL_INTENTS else "generating"
     yield StreamEvent(
         event="meta",
@@ -357,42 +367,29 @@ async def _run_chat_pipeline(
             "user_message_id": str(user_message.id),
             "intent_type": intent.intent_type,
             "stage": stage,
+            "agents": plan.agents,
         },
     )
-
-    retrieved: list[RetrievedChunk] = []
-    if intent.intent_type in RETRIEVAL_INTENTS:
-        retrieved = await _retrieve_chunks(
-            session, tenant.id, gateway, intent.rewritten_query or payload.content
-        )
 
     # 内置工具在意图路由后、模型生成前执行（C-CHAT-SSE@1 决策 5）
     tool_results = run_builtin_tools(payload.content)
 
-    ctx = SkillContext(
-        session=session,
-        tenant_id=str(tenant.id),
-        user=user,
-        conversation=conversation,
-        content=payload.content,
-        intent=intent,
-        history=history,
-        retrieved_chunks=retrieved,
-        guide_context=guide_context,
-        tool_results=tool_results,
-        gateway=gateway,
-    )
-    skill = get_skill_registry().resolve(intent.intent_type)
-
     citations: list[dict] = []
     finished: dict = {}
     parts: list[str] = []
-    async for event in skill.handle(ctx):
+    async for event in orchestrator.execute(
+        plan,
+        intent=intent,
+        content=payload.content,
+        history=history,
+        guide_context=guide_context,
+        tool_results=tool_results,
+    ):
         if event.event == "delta":
             parts.append(event.data.get("content", ""))
             yield event
         elif event.event == "citations":
-            citations = event.data.get("citations", [])
+            citations = event.data.get("citations", []) or citations
             yield event
         elif event.event == "finished":
             finished = event.data
@@ -436,6 +433,7 @@ async def _run_chat_pipeline(
                 "completion_tokens": int(finished.get("completion_tokens", 0)),
             },
             "remaining_quota": remaining,
+            "agents_involved": orchestrator.last_agents_involved or plan.agents,
         },
     )
 

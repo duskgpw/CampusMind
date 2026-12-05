@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  Bot,
   ClipboardList,
   Cpu,
   Library,
@@ -26,6 +27,7 @@ const ADMIN_NAV_ITEMS = [
   { to: '/admin/guides', label: 'FAQ / 指南管理', icon: BookOpen },
   { to: '/admin/tickets', label: '服务请求调度', icon: ClipboardList },
   { to: '/admin/models', label: '模型与配额', icon: Cpu },
+  { to: '/admin/agents', label: 'Agent 管理', icon: Bot },
   { to: '/admin/audit', label: '审计日志', icon: ScrollText },
 ];
 

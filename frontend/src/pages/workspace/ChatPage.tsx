@@ -45,6 +45,9 @@ import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { cn } from '@/lib/utils';
 import type { Conversation, Message, PageData, QuotaSummary } from '@/types';
 
+/** assistant 气泡附加元数据：done 帧 agents_involved（可选，向后兼容） */
+type MessageWithAgents = Message & { agents_involved?: string[] };
+
 const INTENT_LABEL: Record<string, string> = {
   CAMPUS_RAG: '校园知识',
   SERVICE_GUIDE: '办事指南',
@@ -69,7 +72,7 @@ function UserBubble({ content }: { content: string }) {
   );
 }
 
-function AssistantMessageBody({ message }: { message: Message }) {
+function AssistantMessageBody({ message }: { message: MessageWithAgents }) {
   const intent = message.intent_type ? INTENT_LABEL[message.intent_type] : undefined;
   return (
     <div className="max-w-[95%] md:max-w-[85%]">
@@ -96,6 +99,11 @@ function AssistantMessageBody({ message }: { message: Message }) {
         {message.is_fallback && (
           <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
             备用模型接管
+          </Badge>
+        )}
+        {message.agents_involved && message.agents_involved.length > 0 && (
+          <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+            由 {message.agents_involved.join('、')} Agent 协作完成
           </Badge>
         )}
       </div>
@@ -262,7 +270,7 @@ export default function ChatPage() {
         };
 
         if (outcome.status === 'done') {
-          const assistantMsg: Message = {
+          const assistantMsg: MessageWithAgents = {
             id: outcome.done.assistant_message_id,
             conversation_id: convId,
             role: 'assistant',
@@ -271,6 +279,7 @@ export default function ChatPage() {
             intent_type: (outcome.meta?.intent_type as Message['intent_type']) ?? undefined,
             model_name: outcome.done.model_name,
             is_fallback: outcome.done.is_fallback,
+            agents_involved: outcome.done.agents_involved,
             created_at: now,
           };
           queryClient.setQueryData<Conversation>(['conversation', convId], (old) =>

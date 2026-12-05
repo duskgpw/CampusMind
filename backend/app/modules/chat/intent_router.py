@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 INTENT_WHITELIST = (
     "CAMPUS_RAG",
     "SERVICE_GUIDE",
+    "ACADEMIC",
+    "CAMPUS_LIFE",
     "HYBRID",
     "GENERAL",
     "OUT_OF_SCOPE_PRIVATE",
@@ -51,13 +53,33 @@ PRIVATE_HINTS = (
     "我的钱包", "到账了吗", "我的教务密码", "查我的",
 )
 
+# 教务/学业事务关键词 → ACADEMIC（选课、考试、学籍、奖助、毕业等）
+ACADEMIC_KEYWORDS = (
+    "选课", "退课", "补选", "抢课", "学分", "绩点", "gpa", "培养方案", "教学计划",
+    "考试安排", "补考", "重修", "缓考", "成绩单", "学籍", "休学", "复学", "转专业",
+    "降级", "退学", "毕业", "结业", "学位", "开题", "答辩", "保研", "考研",
+    "奖学金", "助学金", "助学贷款", "评奖", "评优", "勤工俭学", "四六级", "计算机等级",
+)
+
+# 校园生活服务关键词 → CAMPUS_LIFE（食堂、宿舍、网络、校历、场馆等）
+LIFE_KEYWORDS = (
+    "食堂", "饭菜", "宿舍", "寝室", "住宿", "调宿", "断电", "热水", "洗衣机", "空调",
+    "校园网", "网络", "网费", "校历", "场馆", "体育馆", "图书馆开放", "快递", "超市",
+    "校医院", "体检", "校园卡充值", "一卡通充值",
+)
+
 
 @dataclass
 class IntentDecision:
-    """意图路由结果：intent_type ∈ 五类白名单；rewritten_query 为补全指代后的检索词。"""
+    """意图路由结果：intent_type ∈ 白名单；rewritten_query 为补全指代后的检索词。
+
+    agents / execution_mode 为阶段 6 可选扩展（Master 调度计划）；缺省由编排层按意图推导。
+    """
 
     intent_type: str
     rewritten_query: str
+    agents: list[str] | None = None
+    execution_mode: str | None = None
 
 
 def quick_route(content: str) -> str | None:
@@ -68,9 +90,31 @@ def quick_route(content: str) -> str | None:
     campus_hit = any(k in haystack for k in CAMPUS_KEYWORDS)
     if campus_hit and any(h in haystack for h in GUIDE_HINTS):
         return "SERVICE_GUIDE"
+    if any(k in haystack for k in ACADEMIC_KEYWORDS):
+        return "ACADEMIC"
+    if any(k in haystack for k in LIFE_KEYWORDS):
+        return "CAMPUS_LIFE"
     if campus_hit:
         return "CAMPUS_RAG"
     return None
+
+
+def derive_plan(intent_type: str, content: str) -> tuple[list[str], str]:
+    """按意图推导 Master 调度计划（agents 列表 + execution_mode）。"""
+    if intent_type == "ACADEMIC":
+        return ["academic"], "SINGLE"
+    if intent_type == "CAMPUS_LIFE":
+        return ["campus_life"], "SINGLE"
+    if intent_type == "CAMPUS_RAG":
+        return ["campus_qa"], "SINGLE"
+    if intent_type == "HYBRID":
+        return ["campus_qa"], "SINGLE"
+    if intent_type == "SERVICE_GUIDE":
+        haystack = content.strip().lower()
+        if any(k in haystack for k in ACADEMIC_KEYWORDS):
+            return ["academic", "service"], "SEQUENTIAL"
+        return ["service"], "SINGLE"
+    return [], "SINGLE"
 
 
 async def route_intent(
@@ -83,7 +127,10 @@ async def route_intent(
     """结合最近 4 轮上下文路由意图：优先关键词快速通道，未命中走轻量 LLM 分类。"""
     quick = quick_route(content)
     if quick is not None:
-        return IntentDecision(intent_type=quick, rewritten_query=content)
+        agents, mode = derive_plan(quick, content)
+        return IntentDecision(
+            intent_type=quick, rewritten_query=content, agents=agents, execution_mode=mode
+        )
 
     prompt_parts: list[str] = []
     history_block = _build_history_block(history)
@@ -107,10 +154,15 @@ async def route_intent(
         )
         decision = _parse_intent_output(result.content, fallback_query=content)
         if decision is not None:
+            agents, mode = derive_plan(decision.intent_type, content)
+            decision.agents = decision.agents or agents
+            decision.execution_mode = decision.execution_mode or mode
             return decision
     except Exception:
         logger.warning("意图路由 LLM 分类失败，回退 GENERAL", exc_info=True)
-    return IntentDecision(intent_type="GENERAL", rewritten_query=content)
+    return IntentDecision(
+        intent_type="GENERAL", rewritten_query=content, agents=[], execution_mode="SINGLE"
+    )
 
 
 def _build_history_block(history: list) -> str:
@@ -139,4 +191,11 @@ def _parse_intent_output(raw: str, *, fallback_query: str) -> IntentDecision | N
     if intent not in INTENT_WHITELIST:
         return None
     rewritten = str(payload.get("rewritten_query") or "").strip() or fallback_query
-    return IntentDecision(intent_type=intent, rewritten_query=rewritten)
+    raw_agents = payload.get("agents")
+    agents = [str(a) for a in raw_agents] if isinstance(raw_agents, list) else None
+    mode = payload.get("execution_mode")
+    if mode not in ("SINGLE", "SEQUENTIAL", "PARALLEL"):
+        mode = None
+    return IntentDecision(
+        intent_type=intent, rewritten_query=rewritten, agents=agents, execution_mode=mode
+    )

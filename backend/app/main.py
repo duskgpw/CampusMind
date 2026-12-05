@@ -23,6 +23,7 @@ from app.core.logging import request_id_var, setup_logging
 from app.modules.ai_gateway.admin_router import admin_models_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
+from app.modules.chat.agents.admin_agents_router import admin_agents_router
 from app.modules.chat.router import router as chat_router
 from app.modules.guides.admin_router import admin_guides_router
 from app.modules.guides.router import router as guides_router
@@ -185,3 +186,4 @@ app.include_router(admin_usage_router)  # /api/v1/admin/ai-usage
 app.include_router(admin_models_router)  # /api/v1/admin/ai-models
 app.include_router(admin_knowledge_router)  # /api/v1/admin/knowledge
 app.include_router(chat_router)  # /api/v1/conversations
+app.include_router(admin_agents_router)  # /api/v1/admin/agents & /agent-runs

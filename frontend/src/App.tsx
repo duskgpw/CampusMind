@@ -24,6 +24,7 @@ const AdminNoticesPage = lazy(() => import('@/pages/admin/AdminNoticesPage'));
 const AdminGuidesPage = lazy(() => import('@/pages/admin/AdminGuidesPage'));
 const AdminTicketsPage = lazy(() => import('@/pages/admin/AdminTicketsPage'));
 const AdminModelsQuotasPage = lazy(() => import('@/pages/admin/AdminModelsQuotasPage'));
+const AdminAgentsPage = lazy(() => import('@/pages/admin/AdminAgentsPage'));
 
 function PageFallback() {
   return (
@@ -143,6 +144,7 @@ export default function App() {
               <Route path="guides" element={<AdminGuidesPage />} />
               <Route path="tickets" element={<AdminTicketsPage />} />
               <Route path="models" element={<AdminModelsQuotasPage />} />
+              <Route path="agents" element={<AdminAgentsPage />} />
               <Route path="audit" element={<AdminAuditPage />} />
             </Route>
           </Route>
