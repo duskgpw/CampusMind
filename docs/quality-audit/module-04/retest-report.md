@@ -60,14 +60,15 @@
 
 ---
 
-## 五、最终复测结论
+## 五、最终复测结论（第三轮轻量复测更新 · `e846014`）
 
-**不通过（需修复 1 项新引入 P1 回归 `M04-R2-P1-01` 后再做轻量复测）。**
+**通过。**
 
-原初审 8 项问题中有 7 项已完全修复，`M04-P1-02` 的修复解决了禁用 Agent 问题但引入了 `OUT_OF_SCOPE_PRIVATE` 被误降级为 `GENERAL` 的 P1 回归。
-
----
+- 第二轮复测新发现的 2 项问题在 Commit `e846014` 中均已**已修复**：
+  - `M04-R2-P1-01`（P1）：`orchestrator.py` `resolve_plan()` 顶部对 `OUT_OF_SCOPE_PRIVATE` 做确定性拦截，独立探针实测 `RETEST_OOS_PLAN: agents=['out_of_scope_private'], skill=OutOfScopePrivateSkill`，且新增用例 `test_out_of_scope_private_respected_when_registry_nonempty` 通过。
+  - `M04-R2-P2-01`（P2）：`_write_log()` 改用独立 `SessionLocal()` 短事务 `commit()`，新增用例 `test_failed_run_log_persisted_independently` 通过。
+- 专项回归（`test_agents.py` / `test_agents_admin.py` / `test_agents_cases.py` / `test_chat_and_rag.py`）**38 passed / 0 failed**（33.30s），探针 3 项（禁用降级 `GENERAL`、隐私确定性拦截、顺序全失败 `FAILED` + 抛 `AiProviderUnavailableError`）全部符合预期。
 
 ## 六、是否建议项目负责人验收
 
-**暂不建议验收。** 建议 CodeArts 先用极小改动修复 `M04-R2-P1-01`（1 行分支保护 + 1 条回归用例），并顺带修复 `M04-R2-P2-01`（`_write_log` 独立提交），提交后交 Antigravity 快速复测通过即可正式验收阶段 6。
+**建议正式验收 module-04（阶段 6，`e846014`）。** 真实外部 LLM Key 的端到端流式联调可随阶段 5/6 统一在配置真实 Key 后验收，当前即可推进阶段 7/8。
