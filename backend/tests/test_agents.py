@@ -24,6 +24,7 @@ from app.modules.chat.agents.orchestrator import (
 from app.modules.chat.agents.registry import AgentRegistryService
 from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Conversation
+from app.modules.chat.skills import OutOfScopePrivateSkill
 from app.modules.chat.skills.base import BaseAgentSkill, StreamEvent
 from app.models import Tenant
 from app.core.config import settings
@@ -622,3 +623,71 @@ async def test_orchestrator_task_timeout(db_session, mock_llm, monkeypatch):
     ).scalars().all()[-1]
     assert log.status == "FAILED"
     assert log.error_code == "TASK_TIMEOUT"
+
+# ---------- R2-P1-01：注册表非空时隐私意图仍走确定性拦截 ----------
+
+
+async def test_out_of_scope_private_respected_when_registry_nonempty(db_session):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)  # 生产等价：enabled 注册表非空
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+
+    assert await orchestrator._registry.list_enabled()  # 前提：注册表非空
+
+    plan = await orchestrator.resolve_plan(
+        IntentDecision("OUT_OF_SCOPE_PRIVATE", "查我的成绩"), "查我的成绩"
+    )
+    assert plan.agents == ["out_of_scope_private"]
+    assert plan.execution_mode == "SINGLE"
+    assert plan.items[0][0] == "out_of_scope_private"
+    assert isinstance(plan.items[0][1], OutOfScopePrivateSkill)
+    assert plan.items[0][1].skill_id == "out_of_scope_private"
+
+
+# ---------- R2-P2-01：全失败日志经独立事务持久化（主事务回滚后仍可见） ----------
+
+
+async def test_failed_run_log_persisted_independently(db_session, mock_llm, monkeypatch):
+    from app.core.database import SessionLocal
+
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    original_lookup = orchestrator_module.get_skill_for_agent
+    monkeypatch.setattr(
+        orchestrator_module,
+        "get_skill_for_agent",
+        lambda key: _FailingSkill(key) if key in ("academic", "service") else original_lookup(key),
+    )
+
+    intent = IntentDecision(
+        "SERVICE_GUIDE", "选课流程材料",
+        agents=["academic", "service"], execution_mode="SEQUENTIAL",
+    )
+    plan = await orchestrator.resolve_plan(intent, intent.rewritten_query)
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in orchestrator.execute(
+            plan, intent=intent, content=intent.rewritten_query, history=[],
+            guide_context=None, tool_results=None,
+        ):
+            pass
+
+    assert orchestrator.last_status == "FAILED"
+    assert orchestrator.last_log is not None
+    task_id = orchestrator.last_log.task_id
+
+    # 模拟 chat 层捕获异常后未提交主 session（主事务回滚不应吞掉失败日志）
+    await db_session.rollback()
+
+    async with SessionLocal() as verify_session:
+        log = (
+            await verify_session.execute(
+                select(AgentRunLog).where(
+                    AgentRunLog.tenant_id == tenant_id,
+                    AgentRunLog.task_id == task_id,
+                )
+            )
+        ).scalar_one()
+    assert str(log.task_id) == str(task_id)
+    assert log.status == "FAILED"
+    assert log.error_code == "AGENT_ERROR"

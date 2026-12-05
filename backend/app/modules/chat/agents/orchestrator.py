@@ -80,6 +80,15 @@ class AgentOrchestrator:
     # ---------- 计划解析 ----------
 
     async def resolve_plan(self, intent: IntentDecision, content: str) -> AgentPlan:
+        # 隐私意图确定性拦截：即使生产环境注册表非空，也必须固定走 OutOfScopePrivateSkill，
+        # 不得降级到 GENERAL（否则绕过拦截、违规调用上游 LLM 并扣减用户额度，M04-R2-P1-01）。
+        if intent.intent_type == "OUT_OF_SCOPE_PRIVATE":
+            return AgentPlan(
+                agents=["out_of_scope_private"],
+                execution_mode="SINGLE",
+                items=[("out_of_scope_private", get_skill_for_intent("OUT_OF_SCOPE_PRIVATE"))],
+            )
+
         enabled = await self._registry.list_enabled()
         enabled_keys = {agent.agent_key for agent in enabled}
 
@@ -412,29 +421,27 @@ class AgentOrchestrator:
             f"answer_chars={answer_chars}"
         )[:_SUMMARY_MAX_CHARS]
         try:
-            log = AgentRunLog(
-                tenant_id=uuid.UUID(self._tenant_id),
-                task_id=uuid.uuid4(),
-                conversation_id=self._conversation.id,
-                message_id=None,
-                user_id=self._user.id,
-                route_decision=intent.intent_type,
-                agents_involved=list(involved or plan.agents),
-                execution_mode=plan.execution_mode,
-                duration_ms=duration_ms,
-                status=status,
-                result_summary=summary,
-                error_code=error_code,
-            )
-            self._session.add(log)
-            await self._session.flush()
+            # 独立短事务落库：FAILED/TASK_TIMEOUT 日志需在主链路抛异常回滚后仍可见（M04-R2-P2-01）。
+            async with SessionLocal() as log_session:
+                log = AgentRunLog(
+                    tenant_id=uuid.UUID(self._tenant_id),
+                    task_id=uuid.uuid4(),
+                    conversation_id=self._conversation.id,
+                    message_id=None,
+                    user_id=self._user.id,
+                    route_decision=intent.intent_type,
+                    agents_involved=list(involved or plan.agents),
+                    execution_mode=plan.execution_mode,
+                    duration_ms=duration_ms,
+                    status=status,
+                    result_summary=summary,
+                    error_code=error_code,
+                )
+                log_session.add(log)
+                await log_session.commit()
             self.last_log = log
         except Exception:
             logger.warning("写入 agent_run_logs 失败（不阻断回答）", exc_info=True)
-            try:
-                await self._session.rollback()
-            except Exception:
-                pass
 
     # ---------- 辅助 ----------
 
