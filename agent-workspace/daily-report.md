@@ -52,3 +52,15 @@
 8. **尚未解决的问题**：**阶段 5 真实模型/Embedding 受控联调待项目负责人配置 Key**（阶段 5 维持"未验收"）；**阶段 6（五类业务 Agent + Agent 管理后台）未启动**（关键路径）；华为云服务器/域名/**ICP 备案**未确认（外部风险）。
 9. **开发证据保存情况**：EV-0040~EV-0057（含签认 EV-0044、复测 EV-0057、三态证据 EV-0056）；E2E 运行手册与三态页面证据报告；收尾已停删 E2E 三容器（web/api/mockllm），仅保留 PG/Redis healthy。
 10. **明日开发计划**：负责人配置真实 CHAT/Embedding Key → 受控联调（真实 HTTPS 握手 + 上传→入库→检索→流式→引用回溯）→ 阶段 5 终验；**放行并启动阶段 6**（五类业务 Agent 注册/调度/执行日志 + Agent 管理后台）；确认部署与备案方案（ADR-009 应急）。
+## D5 — 2026-12-05（阶段 6 验收 + 阶段 7 放行/Step1/Step2 环境就绪）
+
+1. **今日完成任务**：①阶段 6（module-04）三轮闭环（初审 3×P1+1×P2+4×P3 → 修复 `3e17ed8` → 复测不通过新 P1/P2 → 修复 `e846014` → 复测通过）+ **项目负责人正式验收**；②阶段 7 放行（顾问有条件批准，4 防呆已逐行核实）；③阶段 7 **Step1**（Q7-A 路由修复 `c7aee50` + Q7-B 并发/安全/worker/E2E `9d044eb`）；④**Step2 第一棒环境就绪**（`c3346ca`：真实全栈 + 7 分类 + 4 办事指南 + 管理员 + ingest 工具）。
+2. **各 Agent 完成情况**：主控（统筹/契约/审查组织/提交/证据）；B7/B8（module-04 修复）、B9（路由修复）、E5（Step1 测试与语料）、E6（Step2 环境）。
+3. **新增功能/变更**：Q18 多轮指代旁路修复、Q30 SERVICE_GUIDE×LIFE→service+campus_life 联动、INTENT_SYSTEM_PROMPT 七分类、`test_stage7_qa` 6 用例、`seed_admin/seed_categories_guides/ingest_campus_data` 脚本、部署底座加固（Caddyfile root / net_guard trust_env / DB 池 20+20）。
+4. **修改文件/Commit**：`c8ec0fe`（部署加固）、`3e17ed8`+`e846014`（module-04 修复）、`c7aee50`（路由）、`9d044eb`（Step1 测试）、`c3346ca`（Step2 环境）及若干 docs。
+5. **Git 提交记录**：上述；HEAD `3f581ed`；工作区干净（REMAIN=0）。
+6. **测试结果**：纯净 `e846014` 全量 **118/0**；纯净 `9d044eb` 全量 **127/0**（含 Q7-A/Q7-B 新用例）；module-04 专项 38 passed；Step1 并发/安全/隔离 6 passed；前端 tsc/build 0。
+7. **已发现 Bug**：module-04 复测新 P1（隐私绕过）/新 P2（日志回滚）已修复并经复测；阶段 7 顾问预判 2 处路由缺陷（Q18/Q30）已实测修复并记入。
+8. **尚未解决的问题**：阶段 5/6/7 真实模型/Embedding 端到端**待项目负责人配 Key**；**语料 0/20（`*.ynufe.edu.cn` 沙箱+宿主出口均阻断）待联网补采**；阶段 8（华为云香港上线+比赛材料）未启动；ICP 备案/华为云外部风险。
+9. **开发证据保存情况**：EV-0066~EV-0079（module-04 修复/复测、Step1、Step2 环境就绪）；**真实联调全栈保持运行**（api:8000 / worker / web:5173 / PG / Redis，禁 mock）。
+10. **明日开发计划**：负责人在 `http://localhost:5173` 后台填 DeepSeek `deepseek-chat` + 百炼 `qwen-plus`/`text-embedding-v3` 三条 Key；国内直连采集云财公开语料放入 `campus-data/files/` → 主控执行 `ingest_campus_data.py` + 32 题真实评测 + 阶段 5 遗留 7 项核销 → 出两份报告供顾问独立复核 → 冲刺阶段 8。
