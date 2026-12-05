@@ -72,3 +72,5 @@
 | EV-0066 | 2026-12-05 | GIT | Commit `3e17ed8`（module-04 修复：P1-01并行会话隔离/P1-02禁用降级GENERAL/P1-03顺序全失败FAILED/P2-01整任务超时/P3 前后端，6 文件 +350/-15） | R6-01/02 | 主控 Agent | 已归档 |
 | EV-0067 | 2026-12-05 | CODEAUDIT | `docs/quality-audit/module-04/fix-record.md`（P1×3/P2×1/P3×4 逐条修复映射 + 真实回归） | module-04 | 主控 Agent | 修复完成待复测 |
 | EV-0068 | 2026-12-05 | TEST | 纯净 `3e17ed8` 全量复跑（主控实跑）：**116 passed / 0 failed，EXIT=0**（较 111 增 5 回归用例）；专项 22 passed | R6-01 | 主控 Agent | 已归档 |
+| EV-0069 | 2026-12-05 | GIT | Commit `e846014`（module-04 复测修复：M04-R2-P1-01 隐私意图注册表非空确定性拦截 + M04-R2-P2-01 运行日志独立事务，2 文件 +97/-21） | R6B-01 | 主控 Agent | 已归档 |
+| EV-0070 | 2026-12-05 | TEST | 纯净 `e846014` 全量复跑（主控实跑）：**118 passed / 0 failed，EXIT=0**（较 116 增 2 回归用例）；专项 24 passed | R6B-01 | 主控 Agent | 已归档 |

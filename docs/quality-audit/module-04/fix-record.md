@@ -47,3 +47,14 @@
 5. 浏览器复测 `/admin/agents` 与 `/app/chat`（正常流式 + 「由 academic、service Agent 协作完成」标签 + 运行日志「成功」状态）。
 
 > 未验证项（如实）：真实模型/Embedding 端到端（无 Key）；本轮复测仍以 mock 上游为主，真实联调需负责人配 Key 后另行验证。
+## 六、第二轮修复（module-04 复测后，Commit `e846014`）
+
+复测报告：`docs/quality-audit/module-04/retest-report.md`（不通过：新 P1 + 新 P2）。已定向修复：
+
+| 编号 | 问题 | 修复 | 回归 |
+|---|---|---|---|
+| **M04-R2-P1-01** | `agent_registry` 非空（生产常态）时 `OUT_OF_SCOPE_PRIVATE` 误降级 GENERAL，绕过隐私确定性拦截并消耗额度 | `resolve_plan` **顶部确定性拦截**：`intent_type == "OUT_OF_SCOPE_PRIVATE"` 直接返回 `AgentPlan(agents=["out_of_scope_private"], execution_mode="SINGLE", items=[("out_of_scope_private", OutOfScopePrivateSkill)])`，不受 `enabled` 影响、零模型调用 | `test_out_of_scope_private_respected_when_registry_nonempty` |
+| **M04-R2-P2-01** | 全失败/TASK_TIMEOUT 的 `agent_run_logs` 随主事务回滚丢失（`/admin/agents` 运行日志 0 条） | `_write_log` 改用**独立 `SessionLocal()` 短事务 commit**（异常仅 warn 不阻断）；移除 `self._session.flush` | `test_failed_run_log_persisted_independently`（主 session rollback 后仍可查到 FAILED 行） |
+
+- 验证：`compileall` 0；专项 `test_agents.py + test_chat_and_rag.py` **24 passed**；**纯净 `e846014` 全量 118 passed / 0 failed**。
+- 复测请求（轻量）：① 注册表非空时隐私意图「查我的成绩」→ 仅 `out_of_scope_private`、零模型调用、不扣额度；② 全失败后 `/admin/agents` 运行日志可见 FAILED 记录。
