@@ -77,3 +77,7 @@
 | EV-0071 | 2026-12-05 | DECISION | **阶段 6（module-04）正式验收签认**（项目负责人）：轻量复测通过（M04-R2-P1-01/P2-01 修复 `e846014`）+ 技术战略顾问独立隔离复核 100% 绿灯（专项 27 passed / 全量 116 passed / tsc+vite 0）；最终基线 `e846014`（纯净全量 118/0） | 阶段6 验收 | 项目负责人 | **已签认** |
 | EV-0072 | 2026-12-05 | DOC | `campus-data/语料采集与评测基准_CM-QA-002_V1.0.md`（顾问 20 份语料采集方案 + 32 题 8 题型评测集 + 分类建档防呆：需建 school_overview/colleges/service_guides） | 阶段7 基准 | 主控 Agent | 已归档 |
 | EV-0073 | 2026-12-05 | REQ | `01 项目需求与PRD/08_阶段7开发计划_测试与评测_DiffFirst.md`（CM-QA-001/002 计划草案，先审后干） | 阶段7 计划 | 主控 Agent | 待项目负责人放行 |
+| EV-0074 | 2026-12-05 | GIT | Commit `c7aee50`（阶段7 Q7-A 路由边界修复：Q18 多轮指代旁路 + Q30 SERVICE_GUIDE×LIFE→service+campus_life + INTENT_SYSTEM_PROMPT 七分类/agents，3 回归） | Q7-A | 主控 Agent | 已归档 |
+| EV-0075 | 2026-12-05 | GIT | Commit `9d044eb`（阶段7 Q7-B Step1：test_stage7_qa.py 6 用例 + worker ARQ 验证 + 语料采集说明&扫描件负例 + E2E 三态刷新 + 计划/放行指令归档） | Q7-B | 主控 Agent | 已归档 |
+| EV-0076 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段7_Step1_进展报告.md`（6 passed：10 独立账号并发零 429/5xx、单账号第7次429、403、跨用户隔离、单号并发唯一；worker 注册 process_document 连 Redis；E2E ALL_STATES_DONE ok；**语料 0/20：*.ynufe.edu.cn 沙箱与宿主出口均阻断 ECONNRESET**，如实待联网补采；扫描件负例已合成） | Q7-B | 测试部署 Agent | 已归档（语料网络受限） |
+| EV-0077 | 2026-12-05 | TEST | 纯净 `9d044eb` 全量复跑（主控实跑）：**127 passed / 0 failed，EXIT=0**（118+3 Q7-A+6 Q7-B） | 阶段7 Step1 | 主控 Agent | 已归档 |
