@@ -102,8 +102,14 @@ class AgentOrchestrator:
                 items.append((key, skill))
 
         if not items:
-            skill = get_skill_for_intent(intent.intent_type) or get_skill_for_intent("GENERAL")
-            items = [(intent.intent_type.lower(), skill)]
+            if enabled:
+                # 启用列表非空但候选 Agent 全被禁用过滤 → 明确降级 GENERAL，
+                # 不得按原 intent_type 复活被禁用的专属 Skill（M04-P1-02）。
+                items = [("general", get_skill_for_intent("GENERAL"))]
+            else:
+                # 注册表为空（测试/初始化场景）才允许按意图兜底，避免空计划。
+                skill = get_skill_for_intent(intent.intent_type) or get_skill_for_intent("GENERAL")
+                items = [(intent.intent_type.lower(), skill)]
 
         mode = intent.execution_mode
         if mode not in ("SINGLE", "SEQUENTIAL", "PARALLEL"):
@@ -125,6 +131,44 @@ class AgentOrchestrator:
     # ---------- 执行 ----------
 
     async def execute(
+        self,
+        plan: AgentPlan,
+        *,
+        intent: IntentDecision,
+        content: str,
+        history: list,
+        guide_context,
+        tool_results: str | None,
+    ) -> AsyncIterator[StreamEvent]:
+        # 整任务超时（M04-P2-01）：顺序多 Agent 累加耗时不得突破 TASK_TIMEOUT_SECONDS，
+        # 超限即中止并按失败语义抛 AiProviderUnavailableError（下游仅发 error 帧）。
+        try:
+            async with asyncio.timeout(TASK_TIMEOUT_SECONDS):
+                async for event in self._execute_impl(
+                    plan,
+                    intent=intent,
+                    content=content,
+                    history=history,
+                    guide_context=guide_context,
+                    tool_results=tool_results,
+                ):
+                    yield event
+        except TimeoutError as exc:
+            self.last_agents_involved = []
+            self.last_execution_mode = plan.execution_mode
+            self.last_status = "FAILED"
+            await self._write_log(
+                plan=plan,
+                intent=intent,
+                status="FAILED",
+                error_code="TASK_TIMEOUT",
+                duration_ms=int(TASK_TIMEOUT_SECONDS * 1000),
+                involved=[],
+                answer_chars=0,
+            )
+            raise AiProviderUnavailableError("AI 服务繁忙，请稍后再试") from exc
+
+    async def _execute_impl(
         self,
         plan: AgentPlan,
         *,
@@ -251,6 +295,11 @@ class AgentOrchestrator:
                     status = "FAILED" if len(plan.items) == 1 and not involved else "PARTIAL"
                     logger.warning("Agent %s 执行异常：%s", key, exc)
 
+            # 顺序/单 Agent 模式：所有 Agent 均失败（无任一成功）即整任务失败，
+            # 与并行分支 ok==0 对齐，触发下游 AiProviderUnavailableError（M04-P1-03）。
+            if not involved:
+                status = "FAILED"
+
         yield StreamEvent("finished", self._finished_payload(finished))
 
         duration_ms = int((time.perf_counter() - start) * 1000)
@@ -323,7 +372,7 @@ class AgentOrchestrator:
             .order_by(distance)
             .limit(settings.RETRIEVAL_TOP_K)
         )
-        rows = (await self._session.execute(stmt)).all()
+        rows = (await session.execute(stmt)).all()
         results: list[RetrievedChunk] = []
         for row in rows:
             similarity = float(row.similarity)

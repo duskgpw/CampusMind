@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AppError, NotFoundError
 from app.modules.ai_gateway.gateway import LLMGateway
-from app.modules.chat.agents.orchestrator import AgentOrchestrator
+from app.modules.chat.agents.orchestrator import AgentOrchestrator, MAX_TOOL_CALLS
 from app.modules.chat.intent_router import IntentDecision, route_intent
 from app.modules.chat.models import Conversation, Message
 from app.modules.chat.prompts import TITLE_SYSTEM_PROMPT
@@ -42,7 +42,9 @@ from app.modules.users.models import User
 
 logger = logging.getLogger(__name__)
 
-RETRIEVAL_INTENTS = ("CAMPUS_RAG", "SERVICE_GUIDE", "HYBRID")
+RETRIEVAL_INTENTS = (
+    "CAMPUS_RAG", "SERVICE_GUIDE", "HYBRID", "ACADEMIC", "CAMPUS_LIFE"
+)
 _HISTORY_ROUNDS = 4
 _TZ = ZoneInfo("Asia/Shanghai")
 
@@ -211,14 +213,17 @@ def _extract_math_expr(content: str) -> str | None:
 def run_builtin_tools(content: str) -> str | None:
     """确定性工具规则：命中日期时间/数学计算时产出 <tool_results> 段；异常静默降级为不注入。"""
     text = content.strip()
+    tool_calls = 0
     try:
-        if any(hint in text for hint in _DATETIME_HINTS):
+        if tool_calls < MAX_TOOL_CALLS and any(hint in text for hint in _DATETIME_HINTS):
+            tool_calls += 1
             return (
                 f"<tool_results>get_current_datetime() = {get_current_datetime()}"
                 f"</tool_results>"
             )
         expr = _extract_math_expr(text)
-        if expr:
+        if tool_calls < MAX_TOOL_CALLS and expr:
+            tool_calls += 1
             value = safe_calculate(expr)
             formatted = f"{value:.10g}"
             return f"<tool_results>safe_calculate('{expr}') = {formatted}</tool_results>"

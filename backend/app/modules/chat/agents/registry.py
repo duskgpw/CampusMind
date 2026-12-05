@@ -7,6 +7,8 @@ Agent（Master 不参与解析）。进程级只读缓存按 tenant 维度保存
 
 import logging
 
+from dataclasses import dataclass
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,8 +16,20 @@ from app.modules.chat.agent_models import AgentRegistry
 
 logger = logging.getLogger(__name__)
 
-# 进程级只读缓存：tenant_id -> 启用 Agent 列表（仅缓存非空结果，避免“先空后种”读到陈旧空表）
-_enabled_cache: dict[str, list[AgentRegistry]] = {}
+
+@dataclass(frozen=True)
+class AgentRegistryDTO:
+    """启用 Agent 的只读快照：跨会话/跨请求复用缓存时不携带 detached ORM 实例。"""
+
+    agent_key: str
+    display_name: str
+    supported_intents: tuple[str, ...]
+    sort_order: int
+    enabled: bool
+
+
+# 进程级只读缓存：tenant_id -> 启用 Agent DTO 列表（仅缓存非空结果，避免“先空后种”读到陈旧空表）
+_enabled_cache: dict[str, list[AgentRegistryDTO]] = {}
 
 
 class AgentRegistryService:
@@ -23,7 +37,7 @@ class AgentRegistryService:
         self._session = session
         self._tenant_id = str(tenant_id)
 
-    async def list_enabled(self) -> list[AgentRegistry]:
+    async def list_enabled(self) -> list[AgentRegistryDTO]:
         cached = _enabled_cache.get(self._tenant_id)
         if cached is not None:
             return list(cached)
@@ -41,12 +55,21 @@ class AgentRegistryService:
             .scalars()
             .all()
         )
-        result = list(rows)
+        result = [
+            AgentRegistryDTO(
+                agent_key=row.agent_key,
+                display_name=row.display_name,
+                supported_intents=tuple(row.supported_intents or ()),
+                sort_order=row.sort_order,
+                enabled=bool(row.enabled),
+            )
+            for row in rows
+        ]
         if result:
             _enabled_cache[self._tenant_id] = result
         return result
 
-    async def resolve(self, intent_type: str) -> list[AgentRegistry]:
+    async def resolve(self, intent_type: str) -> list[AgentRegistryDTO]:
         """返回支持该意图的启用 Agent 列表（Master 不在内，按 sort_order）。"""
         agents = await self.list_enabled()
         return [

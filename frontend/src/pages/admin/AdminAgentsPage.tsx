@@ -206,6 +206,10 @@ export default function AdminAgentsPage() {
       toast({ variant: 'destructive', title: '请填写显示名称' });
       return;
     }
+    if (!form.duty_prompt.trim()) {
+      toast({ variant: 'destructive', title: '请填写职责提示词' });
+      return;
+    }
     const sortOrder = Number.isFinite(Number(form.sort_order)) ? Number(form.sort_order) : 0;
     const base = {
       display_name: form.display_name.trim(),
@@ -374,7 +378,7 @@ export default function AdminAgentsPage() {
                             <span className="flex items-center gap-1.5 text-sm font-medium">
                               {a.display_name}
                               {builtin && (
-                                <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                                <Badge variant="outline" className="h-4 shrink-0 whitespace-nowrap px-1.5 text-[10px]">
                                   内置
                                 </Badge>
                               )}
@@ -654,13 +658,14 @@ export default function AdminAgentsPage() {
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="ag-prompt">职责提示词(duty_prompt)</Label>
+              <Label htmlFor="ag-prompt">职责提示词(duty_prompt) *</Label>
               <Textarea
                 id="ag-prompt"
                 value={form.duty_prompt}
                 onChange={(e) => setForm((f) => ({ ...f, duty_prompt: e.target.value }))}
                 rows={5}
                 placeholder="描述该 Agent 的职责、检索范围与回答约束…"
+                required
               />
             </div>
             <div className="grid grid-cols-2 gap-3">

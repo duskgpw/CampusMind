@@ -53,6 +53,8 @@ const INTENT_LABEL: Record<string, string> = {
   SERVICE_GUIDE: '办事指南',
   HYBRID: '综合问答',
   GENERAL: '通用对话',
+  ACADEMIC: '教务学业',
+  CAMPUS_LIFE: '校园生活',
   OUT_OF_SCOPE_PRIVATE: '范围外话题',
 };
 

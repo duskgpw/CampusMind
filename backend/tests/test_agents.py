@@ -26,6 +26,8 @@ from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Conversation
 from app.modules.chat.skills.base import BaseAgentSkill, StreamEvent
 from app.models import Tenant
+from app.core.config import settings
+from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
 from tests.conftest import insert_user, login_headers, register_user, seed_quota_policy
 
 pytestmark = pytest.mark.anyio
@@ -371,3 +373,252 @@ async def test_chat_sse_exposes_agents_and_logs(client, db_session, mock_llm):
     assert log.execution_mode == "SINGLE"
     assert log.agents_involved == ["academic"]
     assert log.status == "SUCCESS"
+
+# ---------- P1-01：并行双分类检索会话隔离 ----------
+
+
+def _unit_vec() -> list[float]:
+    return [1.0] + [0.0] * (settings.EMBEDDING_DIM - 1)
+
+
+async def _seed_category_doc(session, tenant_id, user, code: str, title: str):
+    category = KnowledgeCategory(tenant_id=tenant_id, name=title, code=code)
+    session.add(category)
+    await session.flush()
+    document = KnowledgeDocument(
+        tenant_id=tenant_id,
+        category_id=category.id,
+        title=title,
+        file_name=f"{code}.txt",
+        file_ext="txt",
+        file_size_bytes=16,
+        file_hash_sha256="0" * 64,
+        storage_path=f"/tmp/{code}.txt",
+        publisher="测试发布部门",
+        processing_status="READY",
+        effective_status="ACTIVE",
+        uploaded_by=user.id,
+        chunk_count=1,
+    )
+    session.add(document)
+    await session.flush()
+    session.add(
+        KnowledgeChunk(
+            tenant_id=tenant_id,
+            document_id=document.id,
+            chunk_index=0,
+            content=f"{title}：补办学生证需持身份证到学生处办理。",
+            embedding=_unit_vec(),
+        )
+    )
+    await session.commit()
+    return document.id
+
+
+class _RecordingSession:
+    """仅记录 execute 是否被调用，返回空结果集。"""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def execute(self, stmt):
+        self.calls += 1
+
+        class _Result:
+            def all(self_inner):
+                return []
+
+        return _Result()
+
+
+class _ForbiddenSession:
+    async def execute(self, stmt):
+        raise AssertionError("_search_categories 不得使用共享 self._session")
+
+
+async def test_search_categories_uses_passed_session(db_session):
+    tenant_id, user, conversation = await _make_context(db_session)
+    orchestrator = AgentOrchestrator(
+        session=_ForbiddenSession(),
+        tenant_id=str(tenant_id),
+        user=user,
+        conversation=conversation,
+        gateway=LLMGateway(db_session, str(tenant_id), user_id=str(user.id)),
+    )
+    recording = _RecordingSession()
+    result = await orchestrator._search_categories(
+        _unit_vec(), ("academic_affairs",), recording
+    )
+    assert recording.calls == 1
+    assert result == []
+
+
+async def test_orchestrator_parallel_dual_category_isolation(db_session, mock_llm, monkeypatch):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    academic_doc = await _seed_category_doc(
+        db_session, tenant_id, user, "academic_affairs", "教务文档"
+    )
+    service_doc = await _seed_category_doc(
+        db_session, tenant_id, user, "service_guides", "办事指南"
+    )
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+
+    captured_sessions: list = []
+    original_search = AgentOrchestrator._search_categories
+
+    async def _spy(self, embedding, categories, session):
+        captured_sessions.append(session)
+        return await original_search(self, embedding, categories, session)
+
+    monkeypatch.setattr(AgentOrchestrator, "_search_categories", _spy)
+
+    intent = IntentDecision(
+        "SERVICE_GUIDE", "补办学生证需要什么材料",
+        agents=["academic", "service"], execution_mode="PARALLEL",
+    )
+    plan = await orchestrator.resolve_plan(intent, intent.rewritten_query)
+    events = [
+        event
+        async for event in orchestrator.execute(
+            plan, intent=intent, content=intent.rewritten_query, history=[],
+            guide_context=None, tool_results=None,
+        )
+    ]
+
+    # 两路分类检索均使用各自独立 session（非共享 self._session），不发生并发会话冲突
+    assert len(captured_sessions) == 2
+    assert all(s is not orchestrator._session for s in captured_sessions)
+    assert len({id(s) for s in captured_sessions}) == 2
+
+    # 两路均返回：合并后的引用同时包含两个分类的文档，且两端均产出 delta
+    cited = {
+        c["document_id"]
+        for event in events if event.event == "citations"
+        for c in event.data.get("citations", [])
+    }
+    assert {str(academic_doc), str(service_doc)} <= cited
+    assert any(event.event == "delta" for event in events)
+    assert set(orchestrator.last_agents_involved) == {"academic", "service"}
+
+
+# ---------- P1-02：禁用 Agent 降级 GENERAL ----------
+
+
+async def test_resolve_plan_disabled_agent_falls_back_to_general(db_session):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    await db_session.execute(
+        update(AgentRegistry)
+        .where(
+            AgentRegistry.tenant_id == tenant_id,
+            AgentRegistry.agent_key == "academic",
+        )
+        .values(enabled=False)
+    )
+    await db_session.commit()
+    await AgentRegistryService(db_session, str(tenant_id)).invalidate_cache()
+
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    plan = await orchestrator.resolve_plan(
+        IntentDecision("ACADEMIC", "选课规则"), "选课规则"
+    )
+    assert plan.agents == ["general"]
+    assert plan.items[0][1].skill_id == "general"
+
+
+# ---------- P1-03：顺序全失败判 FAILED ----------
+
+
+class _FailingSkill(BaseAgentSkill):
+    def __init__(self, skill_id: str) -> None:
+        self.skill_id = skill_id
+        self.display_name = skill_id
+        self.supported_intents = ()
+
+    async def handle(self, ctx):
+        raise RuntimeError("upstream unavailable")
+        yield StreamEvent(event="delta", data={"content": "unreachable"})
+
+
+async def test_orchestrator_sequential_all_failed(db_session, mock_llm, monkeypatch):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    original_lookup = orchestrator_module.get_skill_for_agent
+    monkeypatch.setattr(
+        orchestrator_module,
+        "get_skill_for_agent",
+        lambda key: _FailingSkill(key) if key in ("academic", "service") else original_lookup(key),
+    )
+
+    intent = IntentDecision(
+        "SERVICE_GUIDE", "选课流程材料",
+        agents=["academic", "service"], execution_mode="SEQUENTIAL",
+    )
+    plan = await orchestrator.resolve_plan(intent, intent.rewritten_query)
+    collected: list[StreamEvent] = []
+    with pytest.raises(AiProviderUnavailableError):
+        async for event in orchestrator.execute(
+            plan, intent=intent, content=intent.rewritten_query, history=[],
+            guide_context=None, tool_results=None,
+        ):
+            collected.append(event)
+
+    assert not any(event.event == "delta" for event in collected)
+    assert orchestrator.last_status == "FAILED"
+
+    await db_session.commit()
+    log = (
+        await db_session.execute(select(AgentRunLog).where(AgentRunLog.tenant_id == tenant_id))
+    ).scalars().all()[-1]
+    assert log.status == "FAILED"
+    assert log.error_code == "AGENT_ERROR"
+
+
+# ---------- P2-01：整任务超时 ----------
+
+
+class _SleeperSkill(BaseAgentSkill):
+    def __init__(self, skill_id: str) -> None:
+        self.skill_id = skill_id
+        self.display_name = skill_id
+        self.supported_intents = ()
+
+    async def handle(self, ctx):
+        await asyncio.sleep(0.2)
+        yield StreamEvent(event="delta", data={"content": "late"})
+
+
+async def test_orchestrator_task_timeout(db_session, mock_llm, monkeypatch):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    monkeypatch.setattr(orchestrator_module, "AGENT_TIMEOUT_SECONDS", 5.0)
+    monkeypatch.setattr(orchestrator_module, "TASK_TIMEOUT_SECONDS", 0.15)
+    original_lookup = orchestrator_module.get_skill_for_agent
+    monkeypatch.setattr(
+        orchestrator_module,
+        "get_skill_for_agent",
+        lambda key: _SleeperSkill(key) if key in ("academic", "service") else original_lookup(key),
+    )
+
+    intent = IntentDecision(
+        "SERVICE_GUIDE", "选课流程材料",
+        agents=["academic", "service"], execution_mode="SEQUENTIAL",
+    )
+    plan = await orchestrator.resolve_plan(intent, intent.rewritten_query)
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in orchestrator.execute(
+            plan, intent=intent, content=intent.rewritten_query, history=[],
+            guide_context=None, tool_results=None,
+        ):
+            pass
+
+    assert orchestrator.last_status == "FAILED"
+    await db_session.commit()
+    log = (
+        await db_session.execute(select(AgentRunLog).where(AgentRunLog.tenant_id == tenant_id))
+    ).scalars().all()[-1]
+    assert log.status == "FAILED"
+    assert log.error_code == "TASK_TIMEOUT"
