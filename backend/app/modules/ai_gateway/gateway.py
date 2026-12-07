@@ -43,6 +43,9 @@ FIRST_PACKET_TIMEOUT_SECONDS = 8.0
 TOTAL_BUDGET_SECONDS = 30.0
 # 每次调用最多尝试 PRIMARY + BACKUP 各一次
 _MAX_ATTEMPTS = 2
+# Embedding 为非流式批量请求，不受"首包 8s"约束；高并发下 TLS 握手偶发排队，
+# 单独放宽连接/写入/池等待超时，避免 worker 批量向量化时 ConnectTimeout 误判失败
+EMBEDDING_CONNECT_TIMEOUT_SECONDS = 20.0
 
 
 class _StreamInterruptedError(Exception):
@@ -446,10 +449,10 @@ class LLMGateway:
             headers=self._headers(config),
             json=payload,
             timeout=httpx.Timeout(
-                connect=FIRST_PACKET_TIMEOUT_SECONDS,
+                connect=EMBEDDING_CONNECT_TIMEOUT_SECONDS,
                 read=self._upstream_read_timeout(config),
-                write=FIRST_PACKET_TIMEOUT_SECONDS,
-                pool=FIRST_PACKET_TIMEOUT_SECONDS,
+                write=EMBEDDING_CONNECT_TIMEOUT_SECONDS,
+                pool=EMBEDDING_CONNECT_TIMEOUT_SECONDS,
             ),
         )
         async with client:

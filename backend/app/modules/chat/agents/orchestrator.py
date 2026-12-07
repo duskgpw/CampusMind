@@ -89,6 +89,15 @@ class AgentOrchestrator:
                 items=[("out_of_scope_private", get_skill_for_intent("OUT_OF_SCOPE_PRIVATE"))],
             )
 
+        # 通用任务固定走 GENERAL Skill：上游 JSON 可能误带业务 agents（如 academic），
+        # 若据此派给业务 Skill，会因知识库 0 切片触发强制拒答（Q20 硬伤）。
+        if intent.intent_type == "GENERAL":
+            return AgentPlan(
+                agents=["general"],
+                execution_mode="SINGLE",
+                items=[("general", get_skill_for_intent("GENERAL"))],
+            )
+
         enabled = await self._registry.list_enabled()
         enabled_keys = {agent.agent_key for agent in enabled}
 

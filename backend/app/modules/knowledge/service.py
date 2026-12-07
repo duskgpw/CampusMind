@@ -356,8 +356,12 @@ class KnowledgeService:
             ip_address=ip_address,
         )
         await self.session.commit()
+        # commit 后对象过期，接口层序列化会触发懒加载；显式刷新避免 MissingGreenlet
+        await self.session.refresh(document)
         try:
-            await enqueue_process_document(str(document.id))
+            await enqueue_process_document(
+                str(document.id), unique_suffix=uuid.uuid4().hex[:8]
+            )
         except Exception:
             logger.warning(
                 "投递 ARQ 重索引任务失败 document_id=%s", document.id, exc_info=True
@@ -390,7 +394,9 @@ class KnowledgeService:
         await self.session.commit()
         for document in documents:
             try:
-                await enqueue_process_document(str(document.id))
+                await enqueue_process_document(
+                    str(document.id), unique_suffix=uuid.uuid4().hex[:8]
+                )
             except Exception:
                 logger.warning(
                     "投递 ARQ 重索引任务失败 document_id=%s", document.id, exc_info=True

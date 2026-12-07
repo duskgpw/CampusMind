@@ -86,3 +86,11 @@
 | EV-0080 | 2026-12-06 | LOG | 开工盘核：五容器恢悉（health healthy）；清理 4 条 E2E mock 残留 `ai_model_configs`（`http://mockllm:8790`，其中 2 条 PRIMARY 会污染真实联调）→ models=0 待真实 Key；语料 0/20；备选源 gaokao 412 / ynufe ECONNRESET（宿主出口确认受限） | 开工盘核 | 主控 Agent | 已记录 |
 | EV-0081 | 2026-12-06 | DOC | `evidence/10-competition-demo/46项验收总核对表初稿.md`（38/46 已验证；5 待 Key/语料；4 待部署；2 待编写录制） | 阶段8 | 主控 Agent | 已归档 |
 | EV-0082 | 2026-12-06 | DOC | `evidence/10-competition-demo/演示脚本与PPT大纲.md`（3~5 分钟分镜 + 12 页 PPT 大纲 + 素材清单） | 阶段8 | 主控 Agent | 已归档 |
+| EV-0083 | 2026-12-07 | DIAG | Embedding 失败根因定位：非域名/维度问题，百炼账号 `AllocationQuota.FreeTierOnly`（中转站与官方端点均 40x）；已将 `EMBEDDING:PRIMARY` base_url 修正为官方 `dashscope.aliyuncs.com` | Step2 联调 | 主控 Agent | 已修复（额度恢复后 1024 维实测可用） |
+| EV-0084 | 2026-12-07 | FIX | api 容器运行 2026-12-04 旧镜像导致 `/admin/agents`、`/agent-runs` 404（阶段6 功能实际不可用）；`docker compose build api worker` 重建后接口 200（D7-01） | Step2 联调 | 主控 Agent | 已修复 |
+| EV-0085 | 2026-12-07 | DOC | T1 语料补齐：新增 5 份（学生手册 34.8MB PDF→587 切片、违纪处分条例、收费公示、后勤联系方式、安宁校区后勤指南）+ `_缺口清单.md`（7 项缺口如实记录） | Step2 语料 | 语料采集 C1 | 已归档 |
+| EV-0086 | 2026-12-07 | TOOL | `scripts/sync_corpus_ledger.py` 自动生成 `campus-data/README.md` 台账（34 份，7 分类计数，幂等） | Step2 台账 | 台账同步 C2 | 已归档 |
+| EV-0087 | 2026-12-07 | TOOL | `scripts/eval_32_questions.py`（CM-QA-002 32 题、8 题型号判定、JSON+MD 输出、--dry-run/--only）；Q29/Q30 改流式解析 `done.agents_involved`（C-EVAL@1 澄清） | Step2 评测 | 评测脚本 C3 | 已归档 |
+| EV-0088 | 2026-12-07 | TEST | 真实入库结果：**READY 32 / FAILED 1 / 709 切片**；唯一 FAILED 为扫描件负例（D-02 通过）；学生手册 587 切片 | Step2 入库 | 主控 Agent | 已达成 |
+| EV-0089 | 2026-12-07 | FIX | 本轮修复 7 项真实缺陷：D7-01 旧镜像、D7-02 文档详情 500、D7-03 reindex 500、D7-04 模型 PATCH 500、D7-05 ARQ job_id 幂等致 PENDING 卡死、D7-06 embedding 超时/worker 并发、D7-07 入库 source_url 解析；均真实接口复测 | Step2 联调 | 主控 Agent | 已修复 |
+| EV-0090 | 2026-12-07 | TEST | `evidence/08-testing-reports/阶段7_全链路测试报告.md` + `阶段7_AI评测报告_32题.md`（32 题自动 28 通过/1 失败/3 待人工；专项实验：Q24 H-06 通过、Q31 E-06 通过、Q32 备用模型 403/429 未验证；Q20 GENERAL 兜底失败）；环境过渡件 `scripts/tls_bridge.py` | Step2 收口 | 主控 Agent | 未达签收（2 项阻断） |

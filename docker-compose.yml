@@ -37,6 +37,8 @@ services:
     ports:
       - "8000:8000"
     env_file: .env
+    # 本地联调过渡：容器出站 TLS 被宿主网络策略阻断，经宿主机 443 透传桥（scripts/tls_bridge.py）回源
+    # 本地联调所需 extra_hosts 见未跟踪的 docker-compose.override.yml（含 TLS 透传桥）
     volumes:
       - ./backend:/app
       - uploads:/storage/uploads
@@ -57,6 +59,7 @@ services:
     container_name: campusmind-worker
     command: python -m app.worker
     env_file: .env
+    # 本地联调所需 extra_hosts 见未跟踪的 docker-compose.override.yml（含 TLS 透传桥）
     volumes:
       - ./backend:/app
       - uploads:/storage/uploads

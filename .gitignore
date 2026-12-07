@@ -22,8 +22,17 @@ dist/
 storage/
 *.log
 
+# 本地联调覆盖（含 TLS 透传桥 extra_hosts，不入库）
+docker-compose.override.yml
+
 # IDE / OS
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
+# 语料 PDF 原件（体积大；正文已抽取为同名 .md，需要时按来源 URL 重新获取）
+campus-data/files/raw/
+
+# 本地工具产物与临时审查材料
+.workbuddy-ai/
+output/

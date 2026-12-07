@@ -116,6 +116,8 @@ class AiModelConfigService:
             },
             ip_address=ip_address,
         )
+        # audit 写入后事务已提交，对象属性失效；刷新以返回完整字段，避免序列化 MissingGreenlet
+        await self._session.refresh(config)
         return config
 
     async def update_config(
@@ -156,6 +158,7 @@ class AiModelConfigService:
             },
             ip_address=ip_address,
         )
+        await self._session.refresh(config)
         return config
 
     async def delete_config(

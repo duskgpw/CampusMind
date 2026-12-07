@@ -42,12 +42,19 @@ async def get_arq_pool():
     return _arq_pool
 
 
-async def enqueue_process_document(document_id: str) -> None:
-    """投递文档处理任务；job_id 固定为文档 ID，同一文档重复投递自动幂等。"""
+async def enqueue_process_document(
+    document_id: str, *, unique_suffix: str | None = None
+) -> None:
+    """投递文档处理任务。
+
+    job_id 默认按文档 ID 固定（首次上传幂等）；ARQ 对已存在的 job_id 会跳过入队，
+    而 keep_result 会保留历史结果，因此「重新索引」必须附加唯一后缀才能真正重投。
+    """
     pool = await get_arq_pool()
-    await pool.enqueue_job(
-        "process_document", document_id, _job_id=f"knowledge_doc:{document_id}"
-    )
+    job_id = f"knowledge_doc:{document_id}"
+    if unique_suffix:
+        job_id = f"{job_id}:{unique_suffix}"
+    await pool.enqueue_job("process_document", document_id, _job_id=job_id)
 
 
 async def _mark_failed(document_id: str, message: str) -> None:

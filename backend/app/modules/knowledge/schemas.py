@@ -74,7 +74,8 @@ class KnowledgeDocumentOut(BaseModel):
 
 
 class KnowledgeDocumentDetailOut(KnowledgeDocumentOut):
-    chunk_previews: list[KnowledgeChunkPreviewOut]
+    # ORM 对象不含该字段，接口层查询 chunk 后回填；默认空列表保证 model_validate 可过
+    chunk_previews: list[KnowledgeChunkPreviewOut] = []
 
 class ReindexAllOut(BaseModel):
     queued: int

@@ -199,6 +199,21 @@ async def test_orchestrator_resolve_plan_modes(db_session):
     assert len(parallel.agents) <= MAX_AGENT_ROUNDS
 
 
+async def test_orchestrator_general_intent_forces_general_skill(db_session):
+    """GENERAL 意图即使上游 JSON 误带 agents，也必须固定走 general（Q20 回归）。"""
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+
+    plan = await orchestrator.resolve_plan(
+        IntentDecision("GENERAL", "写 45 分钟教案", agents=["academic"]),
+        "写 45 分钟教案",
+    )
+    assert plan.agents == ["general"]
+    assert plan.execution_mode == "SINGLE"
+    assert plan.items[0][0] == "general"
+
+
 # ---------- 执行与日志落库 ----------
 
 

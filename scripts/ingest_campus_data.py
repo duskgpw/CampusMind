@@ -155,16 +155,40 @@ def load_ledger(path: Path) -> list[LedgerRow]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) < 7 or not cells[0].isdigit():
             continue
-        name, url = cells[1], cells[2]
-        # 台账部分 URL 列附带中文备注（如“（教务处，入口以官网导航为准）”），截取纯 URL
-        url_match = re.match(r"https?://[^\s（(，,]+", url)
-        if not url_match:
+        name = cells[1]
+        # 台账列顺序：序号|语料文件|资料名称|来源URL|获取日期|格式|拟入库分类|采集状态
+        url = ""
+        category_code = ""
+        for cell in cells[2:]:
+            if not url:
+                url_match = re.match(r"https?://[^\s（(，,]+", cell)
+                if url_match:
+                    url = url_match.group(0)
+                    continue
+            if not category_code and cell in CATEGORY_CODES:
+                category_code = cell
+        if not url:
             continue
-        url = url_match.group(0)
-        rows.append(
-            LedgerRow(name=name, url=url, category_code=LEDGER_CATEGORY_CODES.get(cells[6]))
-        )
+        rows.append(LedgerRow(name=name, url=url, category_code=category_code or None))
     return rows
+
+
+def read_source_url(path: Path) -> str | None:
+    """优先从语料文件头「> 来源：URL」读取来源（C-CORPUS@1），失败返回 None。"""
+    if path.suffix.lower() != ".md":
+        return None
+    try:
+        with path.open(encoding="utf-8", errors="ignore") as handle:
+            for _ in range(40):
+                line = handle.readline()
+                if not line:
+                    break
+                match = re.match(r"^>\s*来源：\s*(https?://\S+)", line.strip())
+                if match:
+                    return match.group(1)
+    except OSError:
+        return None
+    return None
 
 
 def match_ledger(stem: str, ledger: list[LedgerRow]) -> LedgerRow | None:
@@ -214,7 +238,8 @@ def build_plan(files_dir: Path, ledger: list[LedgerRow]) -> list[FilePlan]:
                 title=build_title(stem),
                 category_code=category_code,
                 category_source=category_source,
-                source_url=ledger_row.url if ledger_row else DEFAULT_SOURCE_URL,
+                source_url=read_source_url(path)
+                or (ledger_row.url if ledger_row else DEFAULT_SOURCE_URL),
                 ledger_name=ledger_row.name if ledger_row else None,
             )
         )

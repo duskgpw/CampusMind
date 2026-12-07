@@ -16,7 +16,8 @@ setup_logging(settings.ENV)
 class WorkerSettings:
     functions = [process_document]
     redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
-    max_jobs = 4
+    # 批量向量化对上游 QPS 敏感，并发过高会触发连接排队超时；2 路并发即可稳定吞吐
+    max_jobs = 2
     # 大文档多批 embedding 耗时较长，放宽默认 300s 任务超时
     job_timeout = 600
     max_tries = 3
