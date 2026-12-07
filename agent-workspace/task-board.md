@@ -1,6 +1,6 @@
 # CampusMind 任务看板（task-board.md）
 
-- 更新：2026-12-06（开工盘核：五容器恢悉 healthy；清理 4 条 E2E mock 模型残留 → models=0 待真实 Key；语料 0/20；阶段 8 材料骨架已备 38/46；阶段 7 Step2 真实评测待 Key+语料）
+- 更新：2026-12-06（开工盘核：五容器恢复 healthy；清理 4 条 E2E mock 模型残留 → models=0 待真实 Key；语料 0/20；阶段 8 材料骨架已备 38/46；阶段 7 Step2 真实评测待 Key+语料）
 - **审查门禁（V1.1 生效）**：自阶段 3 起每个 CM-* 模块任务完成后，必须先通过「Antigravity 独立审查 → CodeArts 修复 → Antigravity 复测」并由项目负责人验收，才可标记完成；审查记录存 `docs/quality-audit/module-NN/`。
 - 状态：`✅ 已完成` / `🔄 进行中` / `⬜ 待启动` / `⛔ 阻塞`
 
