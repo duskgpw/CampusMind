@@ -83,3 +83,6 @@
 | EV-0077 | 2026-12-05 | TEST | 纯净 `9d044eb` 全量复跑（主控实跑）：**127 passed / 0 failed，EXIT=0**（118+3 Q7-A+6 Q7-B） | 阶段7 Step1 | 主控 Agent | 已归档 |
 | EV-0078 | 2026-12-05 | GIT | Commit `c3346ca`（阶段7 Step2 环境就绪：seed_admin.py / seed_categories_guides.py / ingest_campus_data.py + 就绪报告；真实全栈 api+worker+web 禁 mock；7 分类 + 4 办事指南幂等） | Q7-C | 主控 Agent | 已归档 |
 | EV-0079 | 2026-12-05 | TEST | `evidence/08-testing-reports/阶段7_Step2_环境就绪报告.md`（health healthy db/redis up；前端/登录/静态 200；分类 7/指南 4 均 PUBLISHED；worker ARQ 连 Redis；三容器 Up 保持；限制：无 Key 真实端到端未验证、语料未落盘 0/20） | Q7-C | 测试部署 Agent | 已归档（环境就绪，待 Key+语料） |
+| EV-0080 | 2026-12-06 | LOG | 开工盘核：五容器恢悉（health healthy）；清理 4 条 E2E mock 残留 `ai_model_configs`（`http://mockllm:8790`，其中 2 条 PRIMARY 会污染真实联调）→ models=0 待真实 Key；语料 0/20；备选源 gaokao 412 / ynufe ECONNRESET（宿主出口确认受限） | 开工盘核 | 主控 Agent | 已记录 |
+| EV-0081 | 2026-12-06 | DOC | `evidence/10-competition-demo/46项验收总核对表初稿.md`（38/46 已验证；5 待 Key/语料；4 待部署；2 待编写录制） | 阶段8 | 主控 Agent | 已归档 |
+| EV-0082 | 2026-12-06 | DOC | `evidence/10-competition-demo/演示脚本与PPT大纲.md`（3~5 分钟分镜 + 12 页 PPT 大纲 + 素材清单） | 阶段8 | 主控 Agent | 已归档 |
