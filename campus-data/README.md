@@ -35,7 +35,7 @@
 ## 三、来源登记台账
 
 > 本台账由 `scripts/sync_corpus_ledger.py` 扫描 `campus-data/files/*.md` 元信息头自动生成；新增或更新语料后重跑脚本同步，请勿手工编辑表格。
-> 已采集 34 份（按分类：school_overview=2, colleges=3, academic_affairs=16, student_handbook=2, aid_policy=2, life_service=8, service_guides=1）
+> 已采集 36 份（按分类：school_overview=2, colleges=3, academic_affairs=14, student_handbook=2, aid_policy=2, life_service=8, service_guides=5）
 
 | 序号 | 语料文件 | 资料名称 | 来源 URL | 获取日期 | 格式 | 拟入库分类 | 采集状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -50,29 +50,31 @@
 | 9 | academic_affairs_37_高等教育管理职责暂行规定.md | 高等教育管理职责暂行规定 | https://www.ynufe.edu.cn/jwcgb/info/1008/1131.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
 | 10 | academic_affairs_38_教师资格条例.md | 教师资格条例 | https://www.ynufe.edu.cn/jwcgb/info/1008/1111.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
 | 11 | academic_affairs_41_【教务科】学生重修选课、跟班学习流程.md | 【教务科】学生重修选课、跟班学习流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39241.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 12 | academic_affairs_41_关于加强2025-2026学年第二学期本科课程期末考试工作的通知.md | 关于加强2025-2026学年第二学期本科课程期末考试工作的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38981.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 13 | academic_affairs_42_【教务科】学生修（退）读辅修学位办理流程.md | 【教务科】学生修（退）读辅修学位办理流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39231.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 14 | academic_affairs_42_关于进行2025-2026学年春季学期期中考试_及提前结束课程期末考试的通知.md | 关于进行2025-2026学年春季学期期中考试 及提前结束课程期末考试的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38991.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 15 | academic_affairs_43_【教务科】学生挂牌课、选修课、公选课选课流程.md | 【教务科】学生挂牌课、选修课、公选课选课流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39221.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 16 | academic_affairs_44_【教务科】休学、保留学籍、复学、退学等办理流程.md | 【教务科】休学、保留学籍、复学、退学等办理流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39211.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 17 | academic_affairs_45_在校学生中英文成绩证明办理程序.md | 在校学生中英文成绩证明办理程序 | https://www.ynufe.edu.cn/jwcgb/info/1016/39031.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 18 | academic_affairs_46_在校生办理中英文在读证明流程.md | 在校生办理中英文在读证明流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39021.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 19 | academic_affairs_47_关于加强2025-2026学年第二学期本科课程期末考试工作的通知.md | 关于加强2025-2026学年第二学期本科课程期末考试工作的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38981.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 20 | academic_affairs_48_关于进行2025-2026学年春季学期期中考试_及提前结束课程期末考试的通知.md | 关于进行2025-2026学年春季学期期中考试 及提前结束课程期末考试的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38991.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
-| 21 | academic_affairs_49_关于进行2025-2026学年秋季学期期中考试及独立开班双学位辅修专业课程期末考试的通知.md | 关于进行2025-2026学年秋季学期期中考试及独立开班双学位辅修专业课程期末考试的通知 | https://www.ynufe.edu.cn/jwcgb/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1980683577&wbfileid=1237BFA067EAA98FE04FDA069375146A | 2026-12-07 | PDF | academic_affairs | 已采集 |
-| 22 | student_handbook_53_电子版学生手册（本科生）2026年.md | 电子版学生手册（本科生）2026年 | https://www.ynufe.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2081315717&wbfileid=FA2D9800A047FE5FADF8E719EC402F3E | 2026-12-07 | PDF | student_handbook | 已采集 |
-| 23 | student_handbook_58_云南财经大学学生违纪处分条例.md | 云南财经大学学生违纪处分条例 | https://www.ynufe.edu.cn/xsc/info/1391/17876.htm | 2026-12-07 | HTML | student_handbook | 已采集 |
-| 24 | aid_policy_51_云南财经大学2026年本科生、研究生校内奖助学金评审结果公示.md | 云南财经大学2026年本科生、研究生校内奖助学金评审结果公示 | https://www.ynufe.edu.cn/xsc/info/1121/19296.htm | 2026-12-07 | HTML | aid_policy | 已采集 |
-| 25 | aid_policy_52_云南财经大学2026年本科生、研究生国家和省级奖助学金评审结果公示.md | 云南财经大学2026年本科生、研究生国家和省级奖助学金评审结果公示 | https://www.ynufe.edu.cn/xsc/info/1121/19056.htm | 2026-12-07 | HTML | aid_policy | 已采集 |
-| 26 | life_service_06_后勤资产与校园服务.md | 云南财经大学后勤资产与校园服务 | https://www.ynufe.edu.cn/jgsz/hqzc.htm | 2026-12-07 | HTML | life_service | 已采集 |
-| 27 | life_service_07_校园服务入口指南.md | 云南财经大学校园服务入口指南 | https://www.ynufe.edu.cn/xyfw.htm | 2026-12-07 | HTML | life_service | 已采集 |
-| 28 | life_service_09_图书馆门户与使用指南.md | 云南财经大学图书馆门户与服务 | http://lib.ynufe.edu.cn | 2026-12-07 | HTML | life_service | 已采集 |
-| 29 | life_service_39_座位预约系统使用指南.md | 座位预约系统使用指南 | http://lib.ynufe.edu.cn/zn1/fwzn/zwyyxtsyzn.htm | 2026-12-07 | HTML | life_service | 已采集 |
-| 30 | life_service_40_学习空间使用指南.md | 学习空间使用指南 | http://lib.ynufe.edu.cn/zn1/fwzn/xxkjsyzn.htm | 2026-12-07 | HTML | life_service | 已采集 |
-| 31 | life_service_55_云南财经大学2026—2027学年收费公示表.md | 云南财经大学2026—2027学年收费公示表 | http://www.ynufe.edu.cn/__local/7/0E/7F/136E314F5893EE1F2F71652415A_D4975AFE_205DA.pdf | 2026-12-07 | PDF | life_service | 已采集 |
-| 32 | life_service_56_校园管理服务中心各科室负责人及联系方式.md | 校园管理服务中心各科室负责人及联系方式 | https://www.ynufe.edu.cn/__local/C/FB/52/F9F6F442934470C14582B5606FD_579B0242_48D1.pdf | 2026-12-07 | PDF | life_service | 已采集 |
-| 33 | life_service_57_安宁校区2026年暑假后勤服务指南.md | 安宁校区2026年暑假后勤服务指南 | https://www.ynufe.edu.cn/__local/A/C6/8E/D6A45B8914E6B937BCF124B619E_4DACB414_78427.pdf | 2026-12-07 | PDF | life_service | 已采集 |
-| 34 | service_guides_12_本科招生简章.md | 云南财经大学本科招生简章 | https://bkzsb.ynufe.cloud/recruitBrochure | 2026-12-07 | HTML | service_guides | 已采集 |
+| 12 | academic_affairs_42_【教务科】学生修（退）读辅修学位办理流程.md | 【教务科】学生修（退）读辅修学位办理流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39231.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 13 | academic_affairs_43_【教务科】学生挂牌课、选修课、公选课选课流程.md | 【教务科】学生挂牌课、选修课、公选课选课流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39221.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 14 | academic_affairs_44_【教务科】休学、保留学籍、复学、退学等办理流程.md | 【教务科】休学、保留学籍、复学、退学等办理流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39211.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 15 | academic_affairs_45_在校学生中英文成绩证明办理程序.md | 在校学生中英文成绩证明办理程序 | https://www.ynufe.edu.cn/jwcgb/info/1016/39031.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 16 | academic_affairs_46_在校生办理中英文在读证明流程.md | 在校生办理中英文在读证明流程 | https://www.ynufe.edu.cn/jwcgb/info/1016/39021.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 17 | academic_affairs_49_关于进行2025-2026学年秋季学期期中考试及独立开班双学位辅修专业课程期末考试的通知.md | 关于进行2025-2026学年秋季学期期中考试及独立开班双学位辅修专业课程期末考试的通知 | https://www.ynufe.edu.cn/jwcgb/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=1980683577&wbfileid=1237BFA067EAA98FE04FDA069375146A | 2026-12-07 | PDF | academic_affairs | 已采集 |
+| 18 | academic_affairs_59_关于加强2025-2026学年第二学期本科课程期末考试工作的通知.md | 关于加强2025-2026学年第二学期本科课程期末考试工作的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38981.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 19 | academic_affairs_60_关于进行2025-2026学年春季学期期中考试_及提前结束课程期末考试的通知.md | 关于进行2025-2026学年春季学期期中考试 及提前结束课程期末考试的通知 | https://www.ynufe.edu.cn/jwcgb/info/1025/38991.htm | 2026-12-07 | HTML | academic_affairs | 已采集 |
+| 20 | student_handbook_53_电子版学生手册（本科生）2026年.md | 电子版学生手册（本科生）2026年 | https://www.ynufe.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2081315717&wbfileid=FA2D9800A047FE5FADF8E719EC402F3E | 2026-12-07 | PDF | student_handbook | 已采集 |
+| 21 | student_handbook_58_云南财经大学学生违纪处分条例.md | 云南财经大学学生违纪处分条例 | https://www.ynufe.edu.cn/xsc/info/1391/17876.htm | 2026-12-07 | HTML | student_handbook | 已采集 |
+| 22 | aid_policy_51_云南财经大学2026年本科生、研究生校内奖助学金评审结果公示.md | 云南财经大学2026年本科生、研究生校内奖助学金评审结果公示 | https://www.ynufe.edu.cn/xsc/info/1121/19296.htm | 2026-12-07 | HTML | aid_policy | 已采集 |
+| 23 | aid_policy_52_云南财经大学2026年本科生、研究生国家和省级奖助学金评审结果公示.md | 云南财经大学2026年本科生、研究生国家和省级奖助学金评审结果公示 | https://www.ynufe.edu.cn/xsc/info/1121/19056.htm | 2026-12-07 | HTML | aid_policy | 已采集 |
+| 24 | life_service_06_后勤资产与校园服务.md | 云南财经大学后勤资产与校园服务 | https://www.ynufe.edu.cn/jgsz/hqzc.htm | 2026-12-07 | HTML | life_service | 已采集 |
+| 25 | life_service_07_校园服务入口指南.md | 云南财经大学校园服务入口指南 | https://www.ynufe.edu.cn/xyfw.htm | 2026-12-07 | HTML | life_service | 已采集 |
+| 26 | life_service_09_图书馆门户与使用指南.md | 云南财经大学图书馆门户与服务 | http://lib.ynufe.edu.cn | 2026-12-07 | HTML | life_service | 已采集 |
+| 27 | life_service_39_座位预约系统使用指南.md | 座位预约系统使用指南 | http://lib.ynufe.edu.cn/zn1/fwzn/zwyyxtsyzn.htm | 2026-12-07 | HTML | life_service | 已采集 |
+| 28 | life_service_40_学习空间使用指南.md | 学习空间使用指南 | http://lib.ynufe.edu.cn/zn1/fwzn/xxkjsyzn.htm | 2026-12-07 | HTML | life_service | 已采集 |
+| 29 | life_service_55_云南财经大学2026—2027学年收费公示表.md | 云南财经大学2026—2027学年收费公示表 | http://www.ynufe.edu.cn/__local/7/0E/7F/136E314F5893EE1F2F71652415A_D4975AFE_205DA.pdf | 2026-12-07 | PDF | life_service | 已采集 |
+| 30 | life_service_56_校园管理服务中心各科室负责人及联系方式.md | 校园管理服务中心各科室负责人及联系方式 | https://www.ynufe.edu.cn/__local/C/FB/52/F9F6F442934470C14582B5606FD_579B0242_48D1.pdf | 2026-12-07 | PDF | life_service | 已采集 |
+| 31 | life_service_57_安宁校区2026年暑假后勤服务指南.md | 安宁校区2026年暑假后勤服务指南 | https://www.ynufe.edu.cn/__local/A/C6/8E/D6A45B8914E6B937BCF124B619E_4DACB414_78427.pdf | 2026-12-07 | PDF | life_service | 已采集 |
+| 32 | service_guides_12_本科招生简章.md | 云南财经大学本科招生简章 | https://bkzsb.ynufe.cloud/recruitBrochure | 2026-12-07 | HTML | service_guides | 已采集 |
+| 33 | service_guides_60_学生证补办.md | 学生证补办 | https://www.ynufe.edu.cn/ | 2026-12-10 | HTML | service_guides | 已采集 |
+| 34 | service_guides_61_在读与学籍证明开具.md | 在读与学籍证明开具 | https://www.ynufe.edu.cn/ | 2026-12-10 | HTML | service_guides | 已采集 |
+| 35 | service_guides_62_校园一卡通挂失补办.md | 校园一卡通挂失补办 | https://www.ynufe.edu.cn/ | 2026-12-10 | HTML | service_guides | 已采集 |
+| 36 | service_guides_63_学费住宿费缴纳指引.md | 学费住宿费缴纳指引 | https://www.ynufe.edu.cn/ | 2026-12-10 | HTML | service_guides | 已采集 |
 
 ---
 

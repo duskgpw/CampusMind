@@ -887,8 +887,10 @@ async def test_multi_agent_master_single_stream_and_usage(db_session, mock_llm, 
     sub_calls = [call for call in calls if call["usage_type"] == "CHAT_SUBAGENT"]
     master_calls = [call for call in calls if call["usage_type"] == "CHAT"]
     assert len(sub_calls) == 2
-    assert all(call["max_tokens"] == 450 for call in sub_calls)
+    # 契约是「上限」而非定值：子 Agent <=350（TC-02 裁决）、Master <=400，实测取值可更低
+    assert all(call["max_tokens"] is not None and call["max_tokens"] <= 350 for call in sub_calls)
     assert len(master_calls) == 1  # Master 只发起一次整合调用
+    assert master_calls[0]["max_tokens"] <= 400
 
     names = [event.event for event in events]
     assert names.index("citations") < names.index("delta")

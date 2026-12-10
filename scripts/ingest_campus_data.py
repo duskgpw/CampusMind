@@ -20,6 +20,12 @@ READY / FAILED，逐文件打印最终状态。
         -v "D:/CampusMind/campus-data:/campus-data" \
         campusmind-api:latest python /scripts/ingest_campus_data.py
 
+    # 只读对账：输出本地文件 / 后端文档 / 切片数 / 状态清单，不修改任何数据
+    docker run --rm --network campusmind_default --env-file .env \
+        -v "D:/CampusMind/scripts:/scripts" \
+        -v "D:/CampusMind/campus-data:/campus-data" \
+        campusmind-api:latest python /scripts/ingest_campus_data.py --verify
+
 在宿主机执行需自行安装 httpx，并把 --api 指向 http://localhost:8000。
 """
 
@@ -47,6 +53,9 @@ DEFAULT_API_BASE = os.environ.get("CAMPUS_API_BASE", "http://campusmind-api:8000
 DEFAULT_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@ynufe.edu.cn")
 DEFAULT_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin123456")
 FINAL_STATUSES = {"READY", "FAILED"}
+VERIFY_PAGE_SIZE = 100
+# --verify 分页上限，防止后端异常时无限翻页
+VERIFY_MAX_PAGES = 50
 
 CATEGORY_CODES = {
     "academic_affairs",
@@ -117,6 +126,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--poll-interval", type=float, default=3.0)
     parser.add_argument("--dry-run", action="store_true", help="只打印映射计划，不上传")
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="只读对账：输出文件/文档/切片/状态清单，不修改任何数据",
+    )
     parser.add_argument(
         "--skip-existing",
         action="store_true",
@@ -345,9 +359,105 @@ def poll_document(
         time.sleep(interval)
 
 
+def fetch_all_documents(client: httpx.Client, token: str) -> list[dict]:
+    """分页拉取全部知识文档（只读）。"""
+    headers = {"Authorization": f"Bearer {token}"}
+    documents: list[dict] = []
+    for page in range(1, VERIFY_MAX_PAGES + 1):
+        response = client.get(
+            "/api/v1/admin/knowledge/documents",
+            headers=headers,
+            params={"page": page, "page_size": VERIFY_PAGE_SIZE},
+        )
+        data = unwrap(response).get("data") or {}
+        batch = data.get("items") or []
+        documents.extend(batch)
+        total = int(data.get("total") or 0)
+        if not batch or len(documents) >= total:
+            break
+    return documents
+
+
+def run_verify(plans: list[FilePlan], args: argparse.Namespace) -> int:
+    """只读对账：本地文件 ↔ 后端文档（file_name 精确优先，标题唯一时兜底）。
+
+    仅发 GET 请求，不上传、不删除、不重建切片。
+    """
+    print(f"[verify] 只读对账，不上传/不修改任何数据；API {args.api}")
+    print(f"[verify] 本地语料文件 {len(plans)} 个")
+    with httpx.Client(base_url=args.api.rstrip("/"), timeout=30.0) as client:
+        try:
+            health = unwrap(client.get("/api/v1/health"))
+            token = login(client, args.email, args.password)
+            documents = fetch_all_documents(client, token)
+        except Exception as exc:
+            print(f"[verify] 无法完成对账：{exc}")
+            return 2
+        print(f"[verify] health={health.get('status')}；后端文档 {len(documents)} 个")
+
+    by_file: dict[str, dict] = {}
+    by_title: dict[str, list[dict]] = {}
+    for document in documents:
+        by_file.setdefault(document.get("file_name") or "", document)
+        by_title.setdefault(document.get("title") or "", []).append(document)
+
+    local_names = {plan.path.name for plan in plans}
+    counts = {"READY": 0, "FAILED": 0, "OTHER": 0, "MISSING": 0, "TITLE_ONLY": 0}
+    print("| 序号 | 语料文件 | 后端文档标题 | 文档ID | 切片 | 状态 |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for index, plan in enumerate(plans, start=1):
+        document = by_file.get(plan.path.name)
+        note = ""
+        if document is None:
+            candidates = by_title.get(plan.title) or []
+            if len(candidates) == 1:
+                document, note = candidates[0], "（按标题兜底匹配）"
+                counts["TITLE_ONLY"] += 1
+        if document is None:
+            counts["MISSING"] += 1
+            print(f"| {index} | {plan.path.name} | - | - | - | 未入库 |")
+            continue
+
+        status = document.get("processing_status") or "UNKNOWN"
+        status_key = status if status in ("READY", "FAILED") else "OTHER"
+        counts[status_key] += 1
+        doc_id = str(document.get("id") or "")
+        print(
+            f"| {index} | {plan.path.name} | {document.get('title') or '-'} "
+            f"| {doc_id[:8]}{note} | {document.get('chunk_count', 0)} | {status} |"
+        )
+
+    orphans = [
+        document
+        for document in documents
+        if (document.get("file_name") or "") not in local_names
+    ]
+    for document in orphans:
+        print(
+            f"[verify] 后端孤儿文档（本地无对应文件）：{document.get('file_name')} "
+            f"| {document.get('title')} | {str(document.get('id') or '')[:8]} "
+            f"| chunks={document.get('chunk_count', 0)} | {document.get('processing_status')}"
+        )
+    file_counts: dict[str, int] = {}
+    for document in documents:
+        name = document.get("file_name") or ""
+        file_counts[name] = file_counts.get(name, 0) + 1
+    duplicates = {name: count for name, count in file_counts.items() if count > 1}
+    for name, count in duplicates.items():
+        print(f"[verify] 后端同名重复文档：{name} × {count} 条（历史重复上传，本次未清理）")
+    print(
+        f"[verify] 汇总：READY={counts['READY']} FAILED={counts['FAILED']} "
+        f"其他={counts['OTHER']} 未入库={counts['MISSING']} "
+        f"文件名不一致(按标题兜底)={counts['TITLE_ONLY']} 后端孤儿={len(orphans)} "
+        f"同名重复={len(duplicates)} 总计文件={len(plans)} 后端文档={len(documents)}"
+    )
+    return 0 if counts["MISSING"] == 0 and not orphans else 1
+
+
 def main() -> int:
     args = parse_args()
     files_dir: Path = args.files_dir
+
     if not files_dir.is_dir():
         print(f"[ingest] 目录不存在：{files_dir}")
         return 2
@@ -358,6 +468,9 @@ def main() -> int:
     if not plans:
         print(f"[ingest] {files_dir} 下没有可入库的 .md/.pdf/.docx/.txt 文件")
         return 0
+
+    if args.verify:
+        return run_verify(plans, args)
 
     print(
         f"[ingest] 待处理 {len(plans)} 个文件；台账 {ledger_path}（{len(ledger)} 条）"

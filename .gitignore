@@ -33,6 +33,9 @@ Thumbs.db
 # 语料 PDF 原件（体积大；正文已抽取为同名 .md，需要时按来源 URL 重新获取）
 campus-data/files/raw/
 
+# 重复语料归档（保留副本，不入库）
+campus-data/files/_archive/
+
 # 本地工具产物与临时审查材料
 .workbuddy-ai/
 output/

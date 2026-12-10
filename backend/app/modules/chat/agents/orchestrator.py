@@ -55,8 +55,11 @@ _RETRIEVAL_STRONG_DEFAULT = 0.58
 _GUIDE_AI_LIMIT = 10
 _GUIDE_TOP_N = 3
 _GUIDE_SIMILARITY = 0.50
-# C-MASTER-MERGE@1：子 Agent 单次推理预算
-_SUBAGENT_MAX_TOKENS = 450
+# C-MASTER-MERGE@1：单次推理预算（契约上限 <=450）
+# QO-16 / TC-02 时延收敛裁决：单题 <=15s、Q18 两轮累计 <=20s
+# 首轮 400/350 实测 Q29 仍 16.8s，二次收敛至 360/300（仍满足 <=450 契约上限）
+_MASTER_MAX_TOKENS = 360
+_SUBAGENT_MAX_TOKENS = 300
 
 
 @dataclass
@@ -470,7 +473,9 @@ class AgentOrchestrator:
         try:
             async with asyncio.timeout(AGENT_TIMEOUT_SECONDS):
                 async for chunk in self._gateway.chat_completion_stream(
-                    messages=messages, usage_type="CHAT"
+                    messages=messages,
+                    max_tokens=_MASTER_MAX_TOKENS,
+                    usage_type="CHAT",
                 ):
                     if chunk.delta:
                         pieces.append(chunk.delta)
