@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 
 from app.modules.chat.prompts import (
     NO_EVIDENCE_INSTRUCTION,
+    PARTIAL_EVIDENCE_INSTRUCTION,
     SYSTEM_RULES_BLOCK,
     wrap_untrusted_docs,
     wrap_untrusted_text,
@@ -30,6 +31,8 @@ def _build_messages(ctx: SkillContext) -> list[dict]:
     system_parts = [_CAMPUS_LIFE_PROMPT, "", wrap_untrusted_docs(chunks)]
     if not chunks:
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
+    else:
+        system_parts += ["", PARTIAL_EVIDENCE_INSTRUCTION]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
     messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
@@ -43,7 +46,7 @@ class CampusLifeSkill(BaseAgentSkill):
     skill_id = "campus_life"
     display_name = "校园生活 Agent"
     supported_intents = ("CAMPUS_LIFE",)
-    knowledge_categories = ("life_service",)
+    knowledge_categories = ("life_service", "student_handbook")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
         citations = build_citations(ctx.retrieved_chunks)

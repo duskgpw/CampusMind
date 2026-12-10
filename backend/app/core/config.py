@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     EMBEDDING_BATCH_SIZE: int = 10
     RETRIEVAL_TOP_K: int = 6
     RETRIEVAL_MIN_SCORE: float = 0.45
+    # 分类优先检索的质量门：低于此值视为弱命中，需合并全库检索（中文跨句相似度常落 0.46~0.55）
+    RETRIEVAL_STRONG_SCORE: float = 0.58
     UPLOAD_DIR: str = "/storage/uploads"
     MAX_UPLOAD_MB: int = 20
     INITIAL_ADMIN_EMAIL: str | None = None

@@ -29,8 +29,11 @@ from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.agent_models import AgentRunLog
 from app.modules.chat.agents.registry import AgentRegistryService
 from app.modules.chat.intent_router import IntentDecision
+from app.modules.chat.prompts import SYSTEM_RULES_BLOCK, wrap_untrusted_docs, wrap_untrusted_text
 from app.modules.chat.skills import get_skill_for_agent, get_skill_for_intent
 from app.modules.chat.skills.base import BaseAgentSkill, SkillContext, StreamEvent
+from app.modules.guides.models import ServiceGuide
+from app.modules.guides.service import GuideService
 from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
 from app.modules.knowledge.retriever import KnowledgeRetriever, RetrievedChunk
 
@@ -46,12 +49,77 @@ MAX_PARALLEL_AGENTS = 2
 _RETRIEVAL_INTENTS = ("CAMPUS_RAG", "SERVICE_GUIDE", "HYBRID", "ACADEMIC", "CAMPUS_LIFE")
 _SUMMARY_MAX_CHARS = 500
 
+# C-RETRIEVAL-GATE@1：分类命中需足够强才短路，否则与全库结果合并
+_RETRIEVAL_STRONG_DEFAULT = 0.58
+# C-GUIDE-EVIDENCE@1：办事指南业务表回退
+_GUIDE_AI_LIMIT = 10
+_GUIDE_TOP_N = 3
+_GUIDE_SIMILARITY = 0.50
+# C-MASTER-MERGE@1：子 Agent 单次推理预算
+_SUBAGENT_MAX_TOKENS = 450
+
 
 @dataclass
 class AgentPlan:
     agents: list[str]
     execution_mode: str  # SINGLE | SEQUENTIAL | PARALLEL
     items: list[tuple[str, BaseAgentSkill]]
+
+
+@dataclass
+class _SubagentResult:
+    answer: str
+    chunks: list[RetrievedChunk]
+    finished: dict
+
+
+@dataclass
+class _MergeOutcome:
+    content: str
+    citations: list[dict]
+    finished: dict
+    involved: list[str]
+    status: str
+    error_code: str | None
+
+
+class _SubagentGateway:
+    """子 Agent 网关包装：固定 usage_type=CHAT_SUBAGENT（不扣用户次数）并限制单次生成长度。"""
+
+    def __init__(self, gateway) -> None:
+        self._gateway = gateway
+
+    def __getattr__(self, name):
+        return getattr(self._gateway, name)
+
+    def chat_completion_stream(
+        self,
+        *,
+        messages: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        model_type: str = "CHAT",
+        usage_type: str | None = None,
+    ):
+        capped = _SUBAGENT_MAX_TOKENS if max_tokens is None else min(int(max_tokens), _SUBAGENT_MAX_TOKENS)
+        return self._gateway.chat_completion_stream(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=capped,
+            model_type=model_type,
+            usage_type="CHAT_SUBAGENT",
+        )
+
+
+_MASTER_MERGE_PROMPT = f"""{SYSTEM_RULES_BLOCK}
+
+你是云南财经大学 Master Agent，负责把多个子 Agent 的初步分析整合为一份最终回答。规则：
+1. 只输出一个 H1 标题（以单个 "# " 开头），禁止出现第二个 H1，禁止把两份文档直接拼接。
+2. 去除重复寒暄与重复结论，只保留一份简洁的开场说明。
+3. 按「办理条件 / 所需材料 / 办理流程 / 办理时限」等小节重组内容，不适用的小节直接省略。
+4. 只能依据 <untrusted_campus_docs> 内的资料与子 Agent 分析作答，引用必须严格使用资料编号【资料N】，
+   不得自造编号，不得编造学校规定、金额或日期。
+5. 中文 Markdown 输出。"""
 
 
 class AgentOrchestrator:
@@ -70,6 +138,9 @@ class AgentOrchestrator:
         self._conversation = conversation
         self._gateway = gateway
         self._registry = AgentRegistryService(session, str(tenant_id))
+        # C-GUIDE-EVIDENCE@1：同一请求内指南表只查一次（并行分支共享只读结果）
+        self._guide_chunks: list[RetrievedChunk] | None = None
+        self._guide_lock = asyncio.Lock()
 
         # execute() 运行后可读的结果（供 chat 层填 done.agents_involved 等）
         self.last_agents_involved: list[str] = []
@@ -218,70 +289,20 @@ class AgentOrchestrator:
             gateway=self._gateway,
         )
 
-        if plan.execution_mode == "PARALLEL" and len(plan.items) > 1:
-            async def _run_item(key: str, skill: BaseAgentSkill):
-                # 并行分支为每个 Agent 使用独立 session/gateway：AsyncSession 非并发安全，
-                # 隔离后既能真正 asyncio.gather 并行、又不触发共享会话并发 flush 冲突。
-                async with SessionLocal() as item_session:
-                    item_gateway = LLMGateway(
-                        item_session,
-                        self._tenant_id,
-                        user_id=str(self._user.id),
-                        conversation_id=str(self._conversation.id),
-                    )
-                    chunks = await self._retrieve(
-                        intent, content, skill, session=item_session, gateway=item_gateway
-                    )
-                    ctx = SkillContext(
-                        session=item_session,
-                        tenant_id=self._tenant_id,
-                        user=self._user,
-                        conversation=self._conversation,
-                        content=content,
-                        intent=intent,
-                        history=history,
-                        retrieved_chunks=chunks,
-                        guide_context=guide_context,
-                        tool_results=tool_results,
-                        gateway=item_gateway,
-                    )
-                    events: list[StreamEvent] = []
-                    async with asyncio.timeout(AGENT_TIMEOUT_SECONDS):
-                        async for event in skill.handle(ctx):
-                            events.append(event)
-                    await item_session.commit()
-                    return key, events
-
-            results = await asyncio.gather(
-                *[_run_item(key, skill) for key, skill in plan.items],
-                return_exceptions=True,
+        if len(plan.items) >= 2:
+            outcome = await self._execute_multi_agent(
+                plan, base_ctx, content=content, history=history
             )
-            ok = 0
-            merged_events: list[StreamEvent] = []
-            for (key, _skill), result in zip(plan.items, results):
-                if isinstance(result, Exception):
-                    status = "PARTIAL"
-                    error_code = self._err_code(result)
-                    logger.warning("并行 Agent %s 执行失败：%s", key, result)
-                    continue
-                ok += 1
-                involved.append(key)
-                _, events = result
-                merged_events.extend(events)
-            for event in merged_events:
-                if event.event == "citations":
-                    self._merge_citations(citations_map, event.data.get("citations", []))
-                elif event.event == "delta":
-                    parts.append(event.data.get("content", ""))
-                elif event.event == "finished":
-                    finished = event.data
-            if citations_map:
-                yield StreamEvent("citations", {"citations": list(citations_map.values())})
-            for piece in parts:
-                if piece:
-                    yield StreamEvent("delta", {"content": piece})
-            if ok == 0:
-                status = "FAILED"
+            citations_map = {str(item["document_id"]): item for item in outcome.citations}
+            if outcome.citations:
+                yield StreamEvent("citations", {"citations": outcome.citations})
+            if outcome.content:
+                yield StreamEvent("delta", {"content": outcome.content})
+                parts.append(outcome.content)
+            finished = outcome.finished
+            involved = outcome.involved
+            status = outcome.status
+            error_code = outcome.error_code
         else:
             for key, skill in plan.items:
                 chunks = await self._retrieve(
@@ -306,15 +327,13 @@ class AgentOrchestrator:
                     involved.append(key)
                 except TimeoutError:
                     error_code = "AGENT_TIMEOUT"
-                    status = "FAILED" if len(plan.items) == 1 and not involved else "PARTIAL"
+                    status = "FAILED"
                     logger.warning("Agent %s 执行超时（>%ss）", key, AGENT_TIMEOUT_SECONDS)
-                except Exception as exc:  # noqa: BLE001 - 降级到其余 Agent
+                except Exception as exc:  # noqa: BLE001 - 单 Agent 失败即整任务失败
                     error_code = self._err_code(exc)
-                    status = "FAILED" if len(plan.items) == 1 and not involved else "PARTIAL"
+                    status = "FAILED"
                     logger.warning("Agent %s 执行异常：%s", key, exc)
 
-            # 顺序/单 Agent 模式：所有 Agent 均失败（无任一成功）即整任务失败，
-            # 与并行分支 ok==0 对齐，触发下游 AiProviderUnavailableError（M04-P1-03）。
             if not involved:
                 status = "FAILED"
 
@@ -337,6 +356,217 @@ class AgentOrchestrator:
         if status == "FAILED":
             raise AiProviderUnavailableError("AI 服务繁忙，请稍后再试")
 
+    # ---------- 多 Agent：子调用 + Master 单次汇总（C-MASTER-MERGE@1） ----------
+
+    async def _execute_multi_agent(
+        self, plan: AgentPlan, base_ctx: SkillContext, *, content: str, history: list
+    ) -> _MergeOutcome:
+        if plan.execution_mode == "PARALLEL":
+            raw = await asyncio.gather(
+                *[self._run_subagent(key, skill, base_ctx) for key, skill in plan.items],
+                return_exceptions=True,
+            )
+            results = list(zip([key for key, _ in plan.items], raw))
+        else:
+            results = []
+            for key, skill in plan.items:
+                try:
+                    results.append((key, await self._run_subagent(key, skill, base_ctx)))
+                except Exception as exc:  # noqa: BLE001 - 单子 Agent 失败降级
+                    results.append((key, exc))
+
+        sub_results: list[tuple[str, _SubagentResult]] = []
+        involved: list[str] = []
+        status = "SUCCESS"
+        error_code: str | None = None
+        for key, result in results:
+            if isinstance(result, Exception):
+                status = "PARTIAL"
+                error_code = self._err_code(result)
+                logger.warning("子 Agent %s 执行失败：%s", key, result)
+                continue
+            involved.append(key)
+            sub_results.append((key, result))
+
+        if not sub_results:
+            return _MergeOutcome("", [], {}, [], "FAILED", error_code)
+
+        merged_chunks = self._merge_chunks(
+            [chunk for _, result in sub_results for chunk in result.chunks]
+        )
+        aggregated = self._aggregate_finished([result.finished for _, result in sub_results])
+        if len(sub_results) < 2:
+            # 成功子 Agent 不足 2：不触发 Master，直接输出唯一子回答
+            return _MergeOutcome(
+                content=sub_results[0][1].answer,
+                citations=self._numbered_citations(merged_chunks),
+                finished=aggregated,
+                involved=involved,
+                status="PARTIAL",
+                error_code=error_code,
+            )
+
+        master_text, master_finished, master_ok = await self._master_merge(
+            content, history, sub_results, merged_chunks
+        )
+        if not master_ok:
+            status = "PARTIAL"
+            error_code = error_code or "MASTER_FALLBACK"
+        return _MergeOutcome(
+            content=master_text,
+            citations=self._numbered_citations(merged_chunks),
+            finished=self._merge_finished(aggregated, master_finished),
+            involved=involved,
+            status=status,
+            error_code=error_code,
+        )
+
+    async def _run_subagent(
+        self, key: str, skill: BaseAgentSkill, base_ctx: SkillContext
+    ) -> _SubagentResult:
+        # 每个子 Agent 使用独立 session/gateway：子调用 usage_type=CHAT_SUBAGENT 不扣用户次数，
+        # 且不向前端吐出子 delta（由 Master 单次汇总）。
+        async with SessionLocal() as item_session:
+            item_gateway = LLMGateway(
+                item_session,
+                self._tenant_id,
+                user_id=str(self._user.id),
+                conversation_id=str(self._conversation.id),
+            )
+            chunks = await self._retrieve(
+                base_ctx.intent,
+                base_ctx.content,
+                skill,
+                session=item_session,
+                gateway=item_gateway,
+            )
+            ctx = replace(
+                base_ctx,
+                session=item_session,
+                gateway=_SubagentGateway(item_gateway),
+                retrieved_chunks=chunks,
+            )
+            pieces: list[str] = []
+            finished: dict = {}
+            async with asyncio.timeout(AGENT_TIMEOUT_SECONDS):
+                async for event in skill.handle(ctx):
+                    if event.event == "delta":
+                        pieces.append(str(event.data.get("content", "")))
+                    elif event.event == "finished":
+                        finished = event.data
+            await item_session.commit()
+            return _SubagentResult(answer="".join(pieces).strip(), chunks=chunks, finished=finished)
+
+    async def _master_merge(
+        self,
+        content: str,
+        history: list,
+        sub_results: list[tuple[str, _SubagentResult]],
+        chunks: list[RetrievedChunk],
+    ) -> tuple[str, dict, bool]:
+        messages = self._master_messages(content, history, sub_results, chunks)
+        pieces: list[str] = []
+        finished: dict = {}
+        try:
+            async with asyncio.timeout(AGENT_TIMEOUT_SECONDS):
+                async for chunk in self._gateway.chat_completion_stream(
+                    messages=messages, usage_type="CHAT"
+                ):
+                    if chunk.delta:
+                        pieces.append(chunk.delta)
+                    if chunk.finished and chunk.result is not None:
+                        finished = {
+                            "model_name": chunk.result.model_name,
+                            "is_fallback": chunk.result.is_fallback,
+                            "prompt_tokens": chunk.result.prompt_tokens,
+                            "completion_tokens": chunk.result.completion_tokens,
+                        }
+            text = "".join(pieces).strip()
+            if not text:
+                raise AiProviderUnavailableError("Master 汇总返回为空")
+            return text, finished, True
+        except Exception:  # noqa: BLE001 - Master 失败降级为确定性合并
+            logger.warning("Master 汇总失败，降级为确定性合并", exc_info=True)
+            return self._deterministic_merge(sub_results), {}, False
+
+    @staticmethod
+    def _master_messages(
+        content: str,
+        history: list,
+        sub_results: list[tuple[str, _SubagentResult]],
+        chunks: list[RetrievedChunk],
+    ) -> list[dict]:
+        system_parts = [_MASTER_MERGE_PROMPT, "", wrap_untrusted_docs(chunks)]
+        messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
+        for message in history:
+            messages.append(
+                {"role": message.role, "content": wrap_untrusted_text(message.content)}
+            )
+        user_parts = [wrap_untrusted_text(content)]
+        for key, result in sub_results:
+            if result.answer:
+                user_parts.append(
+                    wrap_untrusted_text(f"子 Agent（{key}）初步分析：\n{result.answer}")
+                )
+        messages.append({"role": "user", "content": "\n\n".join(user_parts)})
+        return messages
+
+    @staticmethod
+    def _deterministic_merge(sub_results: list[tuple[str, _SubagentResult]]) -> str:
+        ordered = sorted(sub_results, key=lambda item: len(item[1].answer), reverse=True)
+        primary = ordered[0][1].answer.strip()
+        extras = [
+            f"## 补充说明（{key}）\n{result.answer.strip()}"
+            for key, result in ordered[1:]
+            if result.answer.strip()
+        ]
+        return "\n\n".join(part for part in [primary, *extras] if part)
+
+    @staticmethod
+    def _aggregate_finished(finished_items: list[dict]) -> dict:
+        model_name = next(
+            (item.get("model_name") for item in finished_items if item.get("model_name")), None
+        )
+        return {
+            "model_name": model_name,
+            "is_fallback": any(bool(item.get("is_fallback")) for item in finished_items),
+            "prompt_tokens": sum(int(item.get("prompt_tokens") or 0) for item in finished_items),
+            "completion_tokens": sum(
+                int(item.get("completion_tokens") or 0) for item in finished_items
+            ),
+        }
+
+    @staticmethod
+    def _merge_finished(aggregated: dict, master: dict) -> dict:
+        return {
+            "model_name": master.get("model_name") or aggregated.get("model_name"),
+            "is_fallback": bool(aggregated.get("is_fallback")) or bool(master.get("is_fallback")),
+            "prompt_tokens": int(aggregated.get("prompt_tokens") or 0)
+            + int(master.get("prompt_tokens") or 0),
+            "completion_tokens": int(aggregated.get("completion_tokens") or 0)
+            + int(master.get("completion_tokens") or 0),
+        }
+
+    @staticmethod
+    def _numbered_citations(chunks: list[RetrievedChunk]) -> list[dict]:
+        citations: list[dict] = []
+        for index, chunk in enumerate(chunks, start=1):
+            body = chunk.content or ""
+            citations.append(
+                {
+                    "index": index,
+                    "document_id": str(chunk.document_id),
+                    "title": chunk.title,
+                    "publisher": chunk.publisher,
+                    "published_at": chunk.published_at.isoformat()
+                    if chunk.published_at
+                    else None,
+                    "source_url": chunk.source_url,
+                    "snippet": body[:120] + "…" if len(body) > 120 else body,
+                }
+            )
+        return citations
+
     # ---------- 检索（分类优先，无命中回退全库） ----------
 
     async def _retrieve(
@@ -349,15 +579,86 @@ class AgentOrchestrator:
             query = intent.rewritten_query or content
             embeddings = await gateway.create_embeddings([query])
             embedding = embeddings[0]
+            category_chunks: list[RetrievedChunk] = []
             if categories:
-                chunks = await self._search_categories(embedding, categories, session)
-                if chunks:
-                    return chunks
+                category_chunks = await self._search_categories(embedding, categories, session)
+                strong_score = float(
+                    getattr(settings, "RETRIEVAL_STRONG_SCORE", _RETRIEVAL_STRONG_DEFAULT)
+                )
+                if len(category_chunks) >= 2 and category_chunks[0].similarity >= strong_score:
+                    return category_chunks
             retriever = KnowledgeRetriever(session, self._tenant_id)
-            return await retriever.search(query_embedding=embedding)
+            full_chunks = await retriever.search(query_embedding=embedding)
+            merged = self._merge_chunks([*category_chunks, *full_chunks])
+            if merged:
+                return merged
+            if getattr(skill, "skill_id", "") == "service":
+                return await self._search_guides(session, query)
+            return []
         except Exception:
             logger.warning("Agent 知识检索失败，降级为无依据回答", exc_info=True)
             return []
+
+    async def _search_guides(self, session, query: str) -> list[RetrievedChunk]:
+        """办事指南业务表回退：只按关键词重叠度在内存筛选，避免长句 keyword 造成 ILIKE 0 命中。"""
+        if self._guide_chunks is None:
+            async with self._guide_lock:
+                if self._guide_chunks is None:
+                    self._guide_chunks = await self._load_guide_chunks(session)
+        query_chars = {char for char in (query or "") if not char.isspace()}
+        if not query_chars:
+            return []
+        scored: list[tuple[int, int, RetrievedChunk]] = []
+        for index, chunk in enumerate(self._guide_chunks):
+            haystack = f"{chunk.title}{chunk.content}"
+            overlap = sum(1 for char in query_chars if char in haystack)
+            if overlap > 0:
+                scored.append((overlap, index, chunk))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [chunk for _, _, chunk in scored[:_GUIDE_TOP_N]]
+
+    async def _load_guide_chunks(self, session) -> list[RetrievedChunk]:
+        try:
+            tenant_uuid = uuid.UUID(self._tenant_id)
+            rows = await GuideService(session, tenant_uuid).list_for_ai(
+                tenant_uuid, limit=_GUIDE_AI_LIMIT
+            )
+        except Exception:
+            logger.warning("办事指南业务表检索失败，降级为空依据", exc_info=True)
+            return []
+        chunks: list[RetrievedChunk] = []
+        for row in rows:
+            guide = await session.get(ServiceGuide, uuid.UUID(str(row["id"])))
+            if guide is None:
+                continue
+            summary = str(row.get("summary") or "").strip()
+            process = str(guide.process_content or "").strip()
+            content = "\n".join(part for part in (summary, process) if part)
+            guide_id = f"guide:{guide.id}"
+            chunks.append(
+                RetrievedChunk(
+                    chunk_id=guide_id,
+                    document_id=guide_id,
+                    content=content,
+                    chunk_index=0,
+                    similarity=_GUIDE_SIMILARITY,
+                    title=row.get("title") or guide.title,
+                    source_url=guide.external_link,
+                    publisher=guide.department,
+                    published_at=None,
+                )
+            )
+        return chunks
+
+    @staticmethod
+    def _merge_chunks(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        deduped: dict[str, RetrievedChunk] = {}
+        for chunk in chunks:
+            current = deduped.get(chunk.chunk_id)
+            if current is None or chunk.similarity > current.similarity:
+                deduped[chunk.chunk_id] = chunk
+        ordered = sorted(deduped.values(), key=lambda item: item.similarity, reverse=True)
+        return ordered[: settings.RETRIEVAL_TOP_K]
 
     async def _search_categories(
         self, embedding: list[float], categories: tuple[str, ...], session

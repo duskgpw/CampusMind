@@ -24,11 +24,13 @@ from app.modules.chat.agents.orchestrator import (
 from app.modules.chat.agents.registry import AgentRegistryService
 from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Conversation
-from app.modules.chat.skills import OutOfScopePrivateSkill
+from app.modules.chat.skills import OutOfScopePrivateSkill, get_skill_for_agent
 from app.modules.chat.skills.base import BaseAgentSkill, StreamEvent
+from app.modules.guides.models import ServiceGuide
 from app.models import Tenant
 from app.core.config import settings
 from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
+from app.modules.knowledge.retriever import KnowledgeRetriever, RetrievedChunk
 from tests.conftest import insert_user, login_headers, register_user, seed_quota_policy
 
 pytestmark = pytest.mark.anyio
@@ -706,3 +708,221 @@ async def test_failed_run_log_persisted_independently(db_session, mock_llm, monk
     assert str(log.task_id) == str(task_id)
     assert log.status == "FAILED"
     assert log.error_code == "AGENT_ERROR"
+# ---------- C-RETRIEVAL-GATE@1：分类优先检索的质量门 ----------
+
+
+def _stub_chunk(chunk_id: str, similarity: float, content: str = "测试检索内容") -> RetrievedChunk:
+    return RetrievedChunk(
+        chunk_id=chunk_id,
+        document_id=f"doc-{chunk_id}",
+        content=content,
+        chunk_index=0,
+        similarity=similarity,
+        title=f"标题-{chunk_id}",
+        source_url=None,
+        publisher="测试部门",
+        published_at=None,
+    )
+
+
+async def test_retrieval_gate_merges_full_search_when_category_weak(
+    db_session, mock_llm, monkeypatch
+):
+    tenant_id, user, conversation = await _make_context(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    skill = get_skill_for_agent("academic")
+    weak = [_stub_chunk("c1", 0.55), _stub_chunk("c2", 0.50)]
+
+    async def fake_categories(embedding, categories, session):
+        return weak
+
+    async def fake_search(self, *, query_embedding, top_k=None, min_score=None):
+        return [_stub_chunk("c2", 0.50), _stub_chunk("c3", 0.70)]
+
+    monkeypatch.setattr(orchestrator, "_search_categories", fake_categories)
+    monkeypatch.setattr(KnowledgeRetriever, "search", fake_search)
+
+    chunks = await orchestrator._retrieve(
+        IntentDecision("ACADEMIC", "补办学生证"),
+        "补办学生证",
+        skill,
+        session=db_session,
+        gateway=orchestrator._gateway,
+    )
+    # 弱命中不短路：分类 + 全库合并去重后按相似度降序
+    assert [chunk.chunk_id for chunk in chunks] == ["c3", "c1", "c2"]
+
+
+async def test_retrieval_gate_short_circuits_on_strong_category(
+    db_session, mock_llm, monkeypatch
+):
+    tenant_id, user, conversation = await _make_context(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    skill = get_skill_for_agent("academic")
+    strong = [_stub_chunk("c1", 0.70), _stub_chunk("c2", 0.62)]
+
+    async def fake_categories(embedding, categories, session):
+        return strong
+
+    async def forbidden_search(self, *, query_embedding, top_k=None, min_score=None):
+        raise AssertionError("强命中不得回退全库检索")
+
+    monkeypatch.setattr(orchestrator, "_search_categories", fake_categories)
+    monkeypatch.setattr(KnowledgeRetriever, "search", forbidden_search)
+
+    chunks = await orchestrator._retrieve(
+        IntentDecision("ACADEMIC", "补办学生证"),
+        "补办学生证",
+        skill,
+        session=db_session,
+        gateway=orchestrator._gateway,
+    )
+    assert [chunk.chunk_id for chunk in chunks] == ["c1", "c2"]
+
+
+# ---------- C-GUIDE-EVIDENCE@1：办事指南业务表入检索 ----------
+
+
+async def test_retrieve_service_falls_back_to_guides(db_session, mock_llm, monkeypatch):
+    tenant_id, user, conversation = await _make_context(db_session)
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    db_session.add(
+        ServiceGuide(
+            tenant_id=tenant_id,
+            title="学生证补办指南",
+            category="教务办事",
+            department="学生处",
+            summary="补办学生证需携带身份证",
+            process_content="到学生处提交申请，3 个工作日领取新证。",
+            status="PUBLISHED",
+            created_by=user.id,
+        )
+    )
+    db_session.add(
+        ServiceGuide(
+            tenant_id=tenant_id,
+            title="校园网开户指南",
+            category="生活服务",
+            department="网络中心",
+            summary="校园网账号开通说明",
+            process_content="携带校园卡到网络中心办理开户。",
+            status="PUBLISHED",
+            created_by=user.id,
+        )
+    )
+    await db_session.commit()
+
+    async def empty_categories(embedding, categories, session):
+        return []
+
+    async def empty_search(self, *, query_embedding, top_k=None, min_score=None):
+        return []
+
+    monkeypatch.setattr(orchestrator, "_search_categories", empty_categories)
+    monkeypatch.setattr(KnowledgeRetriever, "search", empty_search)
+
+    chunks = await orchestrator._retrieve(
+        IntentDecision("SERVICE_GUIDE", "学生证丢了怎么补办"),
+        "学生证丢了怎么补办",
+        get_skill_for_agent("service"),
+        session=db_session,
+        gateway=orchestrator._gateway,
+    )
+    assert chunks
+    assert len(chunks) <= 3
+    assert chunks[0].chunk_id.startswith("guide:")
+    assert chunks[0].similarity == 0.50
+    assert chunks[0].publisher == "学生处"
+    assert "补办学生证需携带身份证" in chunks[0].content
+    assert "3 个工作日" in chunks[0].content
+
+
+# ---------- C-MASTER-MERGE@1：多 Agent 单次流式汇总 ----------
+
+
+def _spy_stream(monkeypatch, calls: list[dict]) -> None:
+    original = LLMGateway.chat_completion_stream
+
+    def spy(self, **kwargs):
+        calls.append(
+            {"usage_type": kwargs.get("usage_type"), "max_tokens": kwargs.get("max_tokens")}
+        )
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(LLMGateway, "chat_completion_stream", spy)
+
+
+async def _run_two_agent_plan(db_session):
+    tenant_id, user, conversation = await _make_context(db_session)
+    await _seed_agents(db_session)
+    await _seed_category_doc(db_session, tenant_id, user, "academic_affairs", "学生证补办")
+    orchestrator = await _new_orchestrator(db_session, tenant_id, user, conversation)
+    intent = IntentDecision(
+        "SERVICE_GUIDE",
+        "学生证补办流程需要什么材料",
+        agents=["academic", "service"],
+        execution_mode="SEQUENTIAL",
+    )
+    plan = await orchestrator.resolve_plan(intent, intent.rewritten_query)
+    events = [
+        event
+        async for event in orchestrator.execute(
+            plan,
+            intent=intent,
+            content=intent.rewritten_query,
+            history=[],
+            guide_context=None,
+            tool_results=None,
+        )
+    ]
+    return orchestrator, events
+
+
+async def test_multi_agent_master_single_stream_and_usage(db_session, mock_llm, monkeypatch):
+    calls: list[dict] = []
+    _spy_stream(monkeypatch, calls)
+
+    orchestrator, events = await _run_two_agent_plan(db_session)
+
+    sub_calls = [call for call in calls if call["usage_type"] == "CHAT_SUBAGENT"]
+    master_calls = [call for call in calls if call["usage_type"] == "CHAT"]
+    assert len(sub_calls) == 2
+    assert all(call["max_tokens"] == 450 for call in sub_calls)
+    assert len(master_calls) == 1  # Master 只发起一次整合调用
+
+    names = [event.event for event in events]
+    assert names.index("citations") < names.index("delta")
+    citations = next(event for event in events if event.event == "citations").data["citations"]
+    assert [item["index"] for item in citations] == list(range(1, len(citations) + 1))
+
+    finished = next(event for event in events if event.event == "finished").data
+    # 子调用 2 次 + Master 1 次，每次 20/12
+    assert finished["prompt_tokens"] == 60
+    assert finished["completion_tokens"] == 36
+    assert finished["model_name"] == "mock-model"
+    assert orchestrator.last_status == "SUCCESS"
+
+
+async def test_multi_agent_master_failure_uses_deterministic_merge(
+    db_session, mock_llm, monkeypatch
+):
+    original = LLMGateway.chat_completion_stream
+
+    def flaky(self, **kwargs):
+        if kwargs.get("usage_type") == "CHAT":
+            async def boom():
+                raise AiProviderUnavailableError("master down")
+                yield  # pragma: no cover
+
+            return boom()
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(LLMGateway, "chat_completion_stream", flaky)
+
+    orchestrator, events = await _run_two_agent_plan(db_session)
+
+    text = "".join(event.data.get("content", "") for event in events if event.event == "delta")
+    assert text
+    assert "补充说明（" in text
+    assert text.count("# 学生证") <= 1
+    assert orchestrator.last_status == "PARTIAL"

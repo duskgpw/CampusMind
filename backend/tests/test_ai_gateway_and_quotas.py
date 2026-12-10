@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.common.exceptions import (
     AiProviderUnavailableError,
@@ -25,6 +25,10 @@ from app.models import AiModelConfig, AiUsageLog, Tenant
 from app.modules.ai_gateway import gateway as gateway_module
 from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.ai_gateway.service import AiModelConfigService
+from app.modules.chat.agents.orchestrator import AgentOrchestrator, AgentPlan
+from app.modules.chat.intent_router import IntentDecision
+from app.modules.chat.models import Conversation
+from app.modules.chat.skills import get_skill_for_agent
 from app.modules.quotas.service import QuotaService
 from tests.conftest import (
     admin_headers,
@@ -746,3 +750,72 @@ async def test_stream_premature_eof_zero_body_triggers_fallback(db_session, monk
     assert failed and failed[0].error_code == "PREMATURE_EOF"
     assert failed[0].is_fallback is False
     assert success and success[0].is_fallback is True
+
+# ---------- C-MASTER-MERGE@1：子调用不扣次 + Master 扣 1 次 ----------
+
+
+async def test_multi_agent_subagent_usage_does_not_consume_quota(
+    db_session, mock_llm, clean_env
+):
+    tenant = (
+        await db_session.execute(select(Tenant).where(Tenant.code == "ynufe"))
+    ).scalar_one()
+    user = await insert_user(db_session, email="subquota@test.edu", role="STUDENT")
+    await seed_quota_policy(db_session, role="STUDENT", daily=5)
+    conversation = Conversation(tenant_id=tenant.id, user_id=user.id, title="quota")
+    db_session.add(conversation)
+    await db_session.commit()
+    await db_session.refresh(conversation)
+
+    gateway = LLMGateway(
+        db_session,
+        str(tenant.id),
+        user_id=str(user.id),
+        conversation_id=str(conversation.id),
+    )
+    orchestrator = AgentOrchestrator(
+        session=db_session,
+        tenant_id=str(tenant.id),
+        user=user,
+        conversation=conversation,
+        gateway=gateway,
+    )
+    intent = IntentDecision("SERVICE_GUIDE", "学生证补办流程")
+    plan = AgentPlan(
+        agents=["academic", "service"],
+        execution_mode="SEQUENTIAL",
+        items=[
+            ("academic", get_skill_for_agent("academic")),
+            ("service", get_skill_for_agent("service")),
+        ],
+    )
+
+    events = [
+        event
+        async for event in orchestrator.execute(
+            plan,
+            intent=intent,
+            content="学生证补办流程",
+            history=[],
+            guide_context=None,
+            tool_results=None,
+        )
+    ]
+    assert any(event.event == "delta" for event in events)
+
+    rows = (
+        await db_session.execute(
+            select(AiUsageLog.usage_type, func.count())
+            .where(AiUsageLog.user_id == user.id)
+            .group_by(AiUsageLog.usage_type)
+        )
+    ).all()
+    assert {usage_type: count for usage_type, count in rows} == {
+        "CHAT_SUBAGENT": 2,
+        "CHAT": 1,
+    }
+
+    quota = QuotaService(db_session, get_redis(), str(tenant.id))
+    summary = await quota.quota_summary(user=user)
+    assert summary["used_today"] == 1
+    assert summary["remaining_today"] == 4
