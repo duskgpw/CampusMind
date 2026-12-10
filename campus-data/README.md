@@ -35,6 +35,7 @@
 ## 三、来源登记台账
 
 > 本台账由 `scripts/sync_corpus_ledger.py` 扫描 `campus-data/files/*.md` 元信息头自动生成；新增或更新语料后重跑脚本同步，请勿手工编辑表格。
+> **序号口径**：文件名中的两位序号 `<NN>` 在同一分类内唯一（C-CORPUS@1）；跨分类允许同号，全局唯一性由本表「序号」列保证。
 > 已采集 36 份（按分类：school_overview=2, colleges=3, academic_affairs=14, student_handbook=2, aid_policy=2, life_service=8, service_guides=5）
 
 | 序号 | 语料文件 | 资料名称 | 来源 URL | 获取日期 | 格式 | 拟入库分类 | 采集状态 |

@@ -104,6 +104,8 @@ def build_section(rows: list[dict[str, str]]) -> list[str]:
         "",
         "> 本台账由 `scripts/sync_corpus_ledger.py` 扫描 `campus-data/files/*.md` 元信息头自动生成；"
         "新增或更新语料后重跑脚本同步，请勿手工编辑表格。",
+        "> **序号口径**：文件名中的两位序号 `<NN>` 在同一分类内唯一（C-CORPUS@1）；"
+        "跨分类允许同号，全局唯一性由本表「序号」列保证。",
         f"> 已采集 {len(rows)} 份（按分类：{summary}）",
         "",
         "| 序号 | 语料文件 | 资料名称 | 来源 URL | 获取日期 | 格式 | 拟入库分类 | 采集状态 |",
