@@ -583,4 +583,5 @@ async def send_message(
         user_message=MessageOut.model_validate(user_message),
         assistant_message=MessageOut.model_validate(assistant_message),
         remaining_quota=done.get("remaining_quota"),
+        agents=list(done.get("agents_involved") or []),
     )

@@ -54,6 +54,7 @@ export interface PageData<T> {
 
 /** AI 回答引用来源（API_SPECIFICATION.md §4.2 citations 帧） */
 export interface Citation {
+  index?: number;
   document_id: string;
   title: string;
   publisher: string | null;

@@ -14,9 +14,9 @@ export interface CitationCardProps {
 export function CitationCard({ citation, index, className }: CitationCardProps) {
   const header = (
     <>
-      {typeof index === 'number' && (
+      {(typeof citation.index === 'number' || typeof index === 'number') && (
         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
-          {index + 1}
+          {citation.index ?? (index ?? 0) + 1}
         </span>
       )}
       <FileText className="h-3.5 w-3.5 shrink-0" />

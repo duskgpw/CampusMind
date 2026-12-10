@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 from app.modules.chat.prompts import (
     HYBRID_SYSTEM_PROMPT,
+    wrap_history_messages,
     wrap_untrusted_docs,
     wrap_untrusted_text,
 )
@@ -25,9 +26,10 @@ def _build_hybrid_messages(ctx: SkillContext) -> list[dict]:
     system_parts = [HYBRID_SYSTEM_PROMPT, "", wrap_untrusted_docs(chunks)]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
-    messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-    for message in ctx.history:
-        messages.append({"role": message.role, "content": wrap_untrusted_text(message.content)})
+    messages: list[dict] = [
+        {"role": "system", "content": "\n".join(system_parts)},
+        *wrap_history_messages(ctx.history),
+    ]
     user_parts: list[str] = []
     guide = ctx.guide_context
     if guide is not None:

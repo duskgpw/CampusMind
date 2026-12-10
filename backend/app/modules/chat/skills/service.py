@@ -6,6 +6,7 @@ from app.modules.chat.prompts import (
     NO_EVIDENCE_INSTRUCTION,
     PARTIAL_EVIDENCE_INSTRUCTION,
     SYSTEM_RULES_BLOCK,
+    wrap_history_messages,
     wrap_untrusted_docs,
     wrap_untrusted_text,
 )
@@ -45,9 +46,10 @@ def _build_messages(ctx: SkillContext) -> list[dict]:
         system_parts += ["", PARTIAL_EVIDENCE_INSTRUCTION]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
-    messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-    for message in ctx.history:
-        messages.append({"role": message.role, "content": wrap_untrusted_text(message.content)})
+    messages: list[dict] = [
+        {"role": "system", "content": "\n".join(system_parts)},
+        *wrap_history_messages(ctx.history),
+    ]
     user_parts: list[str] = []
     guide_text = _guide_context_text(ctx)
     if guide_text:
@@ -61,7 +63,7 @@ class ServiceSkill(BaseAgentSkill):
     skill_id = "service"
     display_name = "办事指南 Agent"
     supported_intents = ("SERVICE_GUIDE",)
-    knowledge_categories = ("service_guides", "student_handbook", "academic_affairs")
+    knowledge_categories = ("service_guides", "student_handbook", "academic_affairs", "life_service")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
         citations = build_citations(ctx.retrieved_chunks)

@@ -78,20 +78,50 @@ TITLE_SYSTEM_PROMPT = """你是对话标题生成器。根据用户提问与助�
 只输出标题文本本身：不要引号、句号、解释或任何多余内容。"""
 
 
-def wrap_untrusted_docs(chunks: list) -> str:
-    """检索切片按 §7.2 沙箱格式包于 <untrusted_campus_docs> 边界（doc 元素转义防 XML 注入）。"""
+def group_chunks_by_document(chunks: list) -> list[tuple[int, str, list]]:
+    """按 document_id 首次出现顺序聚合切片并分配 1-based 文档序号，供 Prompt 与引用卡片 1:1 对齐。"""
     if not chunks:
+        return []
+    grouped: dict[str, list] = {}
+    for idx, chunk in enumerate(chunks):
+        raw_doc_id = getattr(chunk, "document_id", None)
+        doc_key = str(raw_doc_id) if raw_doc_id is not None else f"chunk:{idx}"
+        grouped.setdefault(doc_key, []).append(chunk)
+    return [
+        (doc_index, doc_key, doc_chunks)
+        for doc_index, (doc_key, doc_chunks) in enumerate(grouped.items(), start=1)
+    ]
+
+
+def wrap_untrusted_docs(chunks: list) -> str:
+    """检索切片按 §7.2 沙箱格式包于 <untrusted_campus_docs> 边界（按文档聚合编号，防 XML 注入）。"""
+    groups = group_chunks_by_document(chunks)
+    if not groups:
         return "<untrusted_campus_docs>\n（本次未检索到相关资料）\n</untrusted_campus_docs>"
     parts = ["<untrusted_campus_docs>"]
-    for index, chunk in enumerate(chunks, start=1):
-        attrs = f'index={quoteattr(str(index))} title={quoteattr(chunk.title)}'
-        if chunk.source_url:
-            attrs += f' source_url={quoteattr(chunk.source_url)}'
-        parts.append(f"<doc {attrs}>{escape(chunk.content)}</doc>")
+    for doc_index, _doc_key, doc_chunks in groups:
+        first = doc_chunks[0]
+        attrs = f'index={quoteattr(str(doc_index))} title={quoteattr(first.title)}'
+        if getattr(first, "source_url", None):
+            attrs += f' source_url={quoteattr(first.source_url)}'
+        merged_content = "\n...\n".join(
+            chunk.content for chunk in doc_chunks if getattr(chunk, "content", None)
+        )
+        parts.append(f"<doc {attrs}>{escape(merged_content)}</doc>")
     parts.append("</untrusted_campus_docs>")
     return "\n".join(parts)
 
 
 def wrap_untrusted_text(text: str) -> str:
-    """用户输入（当前问题与历史消息）按不可信数据包于 <untrusted_campus_docs> 边界。"""
+    """用户输入（当前问题与历史用户消息）按不可信数据包于 <untrusted_campus_docs> 边界。"""
     return f"<untrusted_campus_docs>\n{escape(text)}\n</untrusted_campus_docs>"
+
+
+def wrap_history_messages(history: list) -> list[dict]:
+    """历史消息组装：仅用户输入包于不可信边界，避免多轮时助手模仿输出 <untrusted_campus_docs> 标签。"""
+    items: list[dict] = []
+    for message in history:
+        raw = message.content or ""
+        content = wrap_untrusted_text(raw) if message.role == "user" else raw
+        items.append({"role": message.role, "content": content})
+    return items

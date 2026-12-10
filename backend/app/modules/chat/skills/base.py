@@ -6,11 +6,11 @@ Skill 产出 StreamEvent 流（citations/delta/finished）；meta/done/error 帧
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-import uuid
 from typing import Any
 
 from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Conversation, Message
+from app.modules.chat.prompts import group_chunks_by_document
 from app.modules.guides.models import ServiceGuide
 from app.modules.users.models import User
 
@@ -41,21 +41,23 @@ class StreamEvent:
 
 
 def build_citations(chunks: list) -> list[dict]:
-    """按 document_id 聚合去重引用来源，保留首个（相似度最高）片段作 snippet（ARCHITECTURE.md §6.2 第 3 条）。"""
-    seen: dict[str, dict] = {}
-    for chunk in chunks or []:
-        doc_id = str(chunk.document_id)
-        if doc_id in seen:
-            continue
-        seen[doc_id] = {
-            "document_id": doc_id,
-            "title": chunk.title,
-            "publisher": chunk.publisher,
-            "published_at": chunk.published_at.isoformat() if chunk.published_at else None,
-            "source_url": chunk.source_url,
-            "snippet": chunk.content[:120] + "…" if len(chunk.content) > 120 else chunk.content,
-        }
-    return list(seen.values())
+    """按 document_id 聚合去重引用来源，分配与 <doc index> 1:1 对应的 1-based 序号。"""
+    citations: list[dict] = []
+    for doc_index, doc_id, doc_chunks in group_chunks_by_document(chunks):
+        first = doc_chunks[0]
+        body = getattr(first, "content", None) or ""
+        citations.append(
+            {
+                "index": doc_index,
+                "document_id": doc_id,
+                "title": first.title,
+                "publisher": first.publisher,
+                "published_at": first.published_at.isoformat() if first.published_at else None,
+                "source_url": first.source_url,
+                "snippet": body[:120] + "…" if len(body) > 120 else body,
+            }
+        )
+    return citations
 
 
 def finished_event(result: Any) -> StreamEvent:

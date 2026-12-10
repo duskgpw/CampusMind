@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator
 from app.modules.chat.prompts import (
     CAMPUS_RAG_SYSTEM_PROMPT,
     NO_EVIDENCE_INSTRUCTION,
+    PARTIAL_EVIDENCE_INSTRUCTION,
+    wrap_history_messages,
     wrap_untrusted_docs,
     wrap_untrusted_text,
 )
@@ -39,11 +41,14 @@ def _build_campus_messages(ctx: SkillContext) -> list[dict]:
     if not chunks:
         # ARCHITECTURE.md §6.2 第 2 条：0 命中时系统强制注入无依据拒答指令
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
+    else:
+        system_parts += ["", PARTIAL_EVIDENCE_INSTRUCTION]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
-    messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-    for message in ctx.history:
-        messages.append({"role": message.role, "content": wrap_untrusted_text(message.content)})
+    messages: list[dict] = [
+        {"role": "system", "content": "\n".join(system_parts)},
+        *wrap_history_messages(ctx.history),
+    ]
     user_parts: list[str] = []
     guide_text = _guide_context_text(ctx)
     if guide_text:

@@ -29,9 +29,14 @@ from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.agent_models import AgentRunLog
 from app.modules.chat.agents.registry import AgentRegistryService
 from app.modules.chat.intent_router import IntentDecision
-from app.modules.chat.prompts import SYSTEM_RULES_BLOCK, wrap_untrusted_docs, wrap_untrusted_text
+from app.modules.chat.prompts import (
+    SYSTEM_RULES_BLOCK,
+    wrap_history_messages,
+    wrap_untrusted_docs,
+    wrap_untrusted_text,
+)
 from app.modules.chat.skills import get_skill_for_agent, get_skill_for_intent
-from app.modules.chat.skills.base import BaseAgentSkill, SkillContext, StreamEvent
+from app.modules.chat.skills.base import BaseAgentSkill, SkillContext, StreamEvent, build_citations
 from app.modules.guides.models import ServiceGuide
 from app.modules.guides.service import GuideService
 from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
@@ -55,11 +60,9 @@ _RETRIEVAL_STRONG_DEFAULT = 0.58
 _GUIDE_AI_LIMIT = 10
 _GUIDE_TOP_N = 3
 _GUIDE_SIMILARITY = 0.50
-# C-MASTER-MERGE@1：单次推理预算（契约上限 <=450）
-# QO-16 / TC-02 时延收敛裁决：单题 <=15s、Q18 两轮累计 <=20s
-# 首轮 400/350 实测 Q29 仍 16.8s，二次收敛至 360/300（仍满足 <=450 契约上限）
-_MASTER_MAX_TOKENS = 360
-_SUBAGENT_MAX_TOKENS = 300
+# C-MASTER-MERGE@1：单次推理预算（阶段7审批裁决：优先保障多 Agent 完整不截断，Master <=800 / 子 <=350）
+_MASTER_MAX_TOKENS = 800
+_SUBAGENT_MAX_TOKENS = 320
 
 
 @dataclass
@@ -118,11 +121,10 @@ _MASTER_MERGE_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
 你是云南财经大学 Master Agent，负责把多个子 Agent 的初步分析整合为一份最终回答。规则：
 1. 只输出一个 H1 标题（以单个 "# " 开头），禁止出现第二个 H1，禁止把两份文档直接拼接。
-2. 去除重复寒暄与重复结论，只保留一份简洁的开场说明。
+2. 去除重复寒暄、重复地点列表与相同办理步骤（多类事项共用地点或流程只需合并说明一次，禁止重复展开），只保留一份简洁说明。
 3. 按「办理条件 / 所需材料 / 办理流程 / 办理时限」等小节重组内容，不适用的小节直接省略。
-4. 只能依据 <untrusted_campus_docs> 内的资料与子 Agent 分析作答，引用必须严格使用资料编号【资料N】，
-   不得自造编号，不得编造学校规定、金额或日期。
-5. 中文 Markdown 输出。"""
+4. 只能依据 <untrusted_campus_docs> 内的资料与子 Agent 分析作答；引用必须严格对应当前系统提示词 <untrusted_campus_docs> 中的 <doc index="N"> 资料编号【资料N】，禁止沿用子 Agent 初步分析中的旧编号或自造编号，不得编造学校规定、金额或日期。
+5. 严禁在输出中出现 <untrusted_campus_docs> 等系统 XML 标签；完整回答用户的每一个子问题并以自然完整的语句收尾；中文 Markdown 输出。"""
 
 
 class AgentOrchestrator:
@@ -502,11 +504,10 @@ class AgentOrchestrator:
         chunks: list[RetrievedChunk],
     ) -> list[dict]:
         system_parts = [_MASTER_MERGE_PROMPT, "", wrap_untrusted_docs(chunks)]
-        messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-        for message in history:
-            messages.append(
-                {"role": message.role, "content": wrap_untrusted_text(message.content)}
-            )
+        messages: list[dict] = [
+            {"role": "system", "content": "\n".join(system_parts)},
+            *wrap_history_messages(history),
+        ]
         user_parts = [wrap_untrusted_text(content)]
         for key, result in sub_results:
             if result.answer:
@@ -554,23 +555,7 @@ class AgentOrchestrator:
 
     @staticmethod
     def _numbered_citations(chunks: list[RetrievedChunk]) -> list[dict]:
-        citations: list[dict] = []
-        for index, chunk in enumerate(chunks, start=1):
-            body = chunk.content or ""
-            citations.append(
-                {
-                    "index": index,
-                    "document_id": str(chunk.document_id),
-                    "title": chunk.title,
-                    "publisher": chunk.publisher,
-                    "published_at": chunk.published_at.isoformat()
-                    if chunk.published_at
-                    else None,
-                    "source_url": chunk.source_url,
-                    "snippet": body[:120] + "…" if len(body) > 120 else body,
-                }
-            )
-        return citations
+        return build_citations(chunks)
 
     # ---------- 检索（分类优先，无命中回退全库） ----------
 

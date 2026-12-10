@@ -6,6 +6,7 @@ from app.modules.chat.prompts import (
     NO_EVIDENCE_INSTRUCTION,
     PARTIAL_EVIDENCE_INSTRUCTION,
     SYSTEM_RULES_BLOCK,
+    wrap_history_messages,
     wrap_untrusted_docs,
     wrap_untrusted_text,
 )
@@ -36,10 +37,11 @@ def _build_messages(ctx: SkillContext) -> list[dict]:
         system_parts += ["", PARTIAL_EVIDENCE_INSTRUCTION]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
-    messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-    for message in ctx.history:
-        messages.append({"role": message.role, "content": wrap_untrusted_text(message.content)})
-    messages.append({"role": "user", "content": wrap_untrusted_text(ctx.content)})
+    messages: list[dict] = [
+        {"role": "system", "content": "\n".join(system_parts)},
+        *wrap_history_messages(ctx.history),
+        {"role": "user", "content": wrap_untrusted_text(ctx.content)},
+    ]
     return messages
 
 
@@ -47,7 +49,7 @@ class AcademicSkill(BaseAgentSkill):
     skill_id = "academic"
     display_name = "教务学业 Agent"
     supported_intents = ("ACADEMIC",)
-    knowledge_categories = ("academic_affairs", "student_handbook", "aid_policy")
+    knowledge_categories = ("academic_affairs", "student_handbook", "aid_policy", "colleges", "school_overview")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
         citations = build_citations(ctx.retrieved_chunks)

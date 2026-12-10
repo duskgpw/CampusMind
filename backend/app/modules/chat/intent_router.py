@@ -53,6 +53,18 @@ PRIVATE_HINTS = (
     "我的钱包", "到账了吗", "我的教务密码", "查我的",
 )
 
+_PRIVATE_PATTERNS = (
+    re.compile(
+        r"(?:我|本人|自己)(?:的)?\s*(?:期末|平时|各科|所有|本学期)?\s*"
+        r"(?:成绩|分数|绩点|gpa\s*排名|gpa|班级排名|排名|课表|选课结果|档案|学籍|"
+        r"教务密码|一卡通余额|饭卡余额|卡内余额|余额|钱包)"
+    ),
+    re.compile(
+        r"(?:查一下|查询|帮我查|查查|看看)(?:一下)?(?:我|本人|自己)"
+        r"[^。！？\n]{0,16}(?:成绩|绩点|gpa|排名|课表|余额|档案|学籍|密码)"
+    ),
+)
+
 # 教务/学业事务关键词 → ACADEMIC（选课、考试、学籍、奖助、毕业等）
 ACADEMIC_KEYWORDS = (
     "选课", "退课", "补选", "抢课", "学分", "绩点", "gpa", "培养方案", "教学计划",
@@ -100,7 +112,7 @@ def _should_bypass_quick_route(history: list, content: str) -> bool:
 def quick_route(content: str) -> str | None:
     """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
     haystack = content.strip().lower()
-    if any(k in haystack for k in PRIVATE_HINTS):
+    if any(k in haystack for k in PRIVATE_HINTS) or any(p.search(haystack) for p in _PRIVATE_PATTERNS):
         return "OUT_OF_SCOPE_PRIVATE"
     campus_hit = any(k in haystack for k in CAMPUS_KEYWORDS)
     if campus_hit and any(h in haystack for h in GUIDE_HINTS):

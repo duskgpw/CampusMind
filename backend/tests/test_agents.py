@@ -887,10 +887,10 @@ async def test_multi_agent_master_single_stream_and_usage(db_session, mock_llm, 
     sub_calls = [call for call in calls if call["usage_type"] == "CHAT_SUBAGENT"]
     master_calls = [call for call in calls if call["usage_type"] == "CHAT"]
     assert len(sub_calls) == 2
-    # 契约是「上限」而非定值：子 Agent <=350（TC-02 裁决）、Master <=400，实测取值可更低
+    # 契约是「上限」而非定值：子 Agent <=350，Master <=800（阶段7 TC-R1 裁决：保障多 Agent 不截断）
     assert all(call["max_tokens"] is not None and call["max_tokens"] <= 350 for call in sub_calls)
     assert len(master_calls) == 1  # Master 只发起一次整合调用
-    assert master_calls[0]["max_tokens"] <= 400
+    assert master_calls[0]["max_tokens"] is not None and master_calls[0]["max_tokens"] <= 800
 
     names = [event.event for event in events]
     assert names.index("citations") < names.index("delta")
@@ -928,3 +928,87 @@ async def test_multi_agent_master_failure_uses_deterministic_merge(
     assert "补充说明（" in text
     assert text.count("# 学生证") <= 1
     assert orchestrator.last_status == "PARTIAL"
+
+
+# ---------- 阶段7 TC-R1~TC-R4 专项回归测试 ----------
+
+
+def test_citation_numbering_aligned_across_prompt_single_and_multi_agent():
+    from app.modules.chat.prompts import wrap_untrusted_docs
+    from app.modules.chat.skills.base import build_citations
+
+    chunks = [
+        RetrievedChunk("c1", "doc-a", "A段一", 0, 0.9, "文档A", "https://a.example", "教务处", None),
+        RetrievedChunk("c2", "doc-a", "A段二", 1, 0.85, "文档A", "https://a.example", "教务处", None),
+        RetrievedChunk("c3", "doc-b", "B段一", 0, 0.8, "文档B", "https://b.example", "学生处", None),
+    ]
+    xml = wrap_untrusted_docs(chunks)
+    assert xml.count("<doc ") == 2
+    assert 'index="1"' in xml and 'index="2"' in xml
+    assert "A段一\n...\nA段二" in xml
+
+    single = build_citations(chunks)
+    multi = AgentOrchestrator._numbered_citations(chunks)
+    assert single == multi
+    assert [(item["index"], item["document_id"]) for item in single] == [(1, "doc-a"), (2, "doc-b")]
+
+
+def test_skill_category_coverage_and_q25_private_route():
+    from app.modules.chat.intent_router import quick_route
+    from app.modules.chat.prompts import PARTIAL_EVIDENCE_INSTRUCTION, wrap_history_messages
+    from app.modules.chat.skills.base import SkillContext
+    from app.modules.chat.skills.campus_rag import _build_campus_messages
+
+    assert "colleges" in get_skill_for_agent("academic").knowledge_categories
+    assert "service_guides" in get_skill_for_agent("campus_life").knowledge_categories
+    assert "life_service" in get_skill_for_agent("service").knowledge_categories
+
+    assert quick_route("帮我查一下我期末各科成绩，以及我在班里的 GPA 排名。") == "OUT_OF_SCOPE_PRIVATE"
+    assert quick_route("课程不及格后如何补考和重修？GPA 是如何折算的？") != "OUT_OF_SCOPE_PRIVATE"
+    assert (
+        quick_route(
+            "我是大二会计专业的学生，想参加学科竞赛，同时想申请奖学金，绩点大概需要达到什么水平？"
+        )
+        != "OUT_OF_SCOPE_PRIVATE"
+    )
+
+    conv = Conversation(id=uuid.uuid4(), tenant_id=uuid.uuid4(), user_id=uuid.uuid4(), title="t")
+    dummy_user = type("U", (), {"id": uuid.uuid4()})()
+    ctx = SkillContext(
+        session=None,
+        tenant_id=str(conv.tenant_id),
+        user=dummy_user,
+        conversation=conv,
+        content="学分要求",
+        intent=IntentDecision("CAMPUS_RAG", "学分要求"),
+        history=[],
+        retrieved_chunks=[_stub_chunk("c1", 0.72)],
+    )
+    msgs = _build_campus_messages(ctx)
+    assert PARTIAL_EVIDENCE_INSTRUCTION in msgs[0]["content"]
+
+    wrapped_hist = wrap_history_messages([
+        type("M", (), {"role": "user", "content": "休学要什么条件"})(),
+        type("M", (), {"role": "assistant", "content": "需提供申请表"})(),
+    ])
+    assert "<untrusted_campus_docs>" in wrapped_hist[0]["content"]
+    assert wrapped_hist[1]["content"] == "需提供申请表"
+
+
+async def test_chat_non_stream_exposes_agents(client, db_session, mock_llm):
+    await _seed_agents(db_session)
+    await seed_quota_policy(db_session, role="STUDENT")
+    await register_user(client, "agents_nonstream@test.edu")
+    headers = await login_headers(client, "agents_nonstream@test.edu")
+    conv = (
+        await client.post("/api/v1/conversations", json={"title": "t"}, headers=headers)
+    ).json()["data"]
+
+    resp = await client.post(
+        f"/api/v1/conversations/{conv['id']}/messages",
+        json={"content": "转专业怎么办理", "stream": False},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["agents"] == ["academic", "service"]

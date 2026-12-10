@@ -6,7 +6,11 @@
 
 from collections.abc import AsyncIterator
 
-from app.modules.chat.prompts import GENERAL_SYSTEM_PROMPT, wrap_untrusted_text
+from app.modules.chat.prompts import (
+    GENERAL_SYSTEM_PROMPT,
+    wrap_history_messages,
+    wrap_untrusted_text,
+)
 from app.modules.chat.skills.base import (
     BaseAgentSkill,
     SkillContext,
@@ -19,10 +23,11 @@ def _build_general_messages(ctx: SkillContext) -> list[dict]:
     system_parts = [GENERAL_SYSTEM_PROMPT]
     if ctx.tool_results:
         system_parts += ["", ctx.tool_results]
-    messages: list[dict] = [{"role": "system", "content": "\n".join(system_parts)}]
-    for message in ctx.history:
-        messages.append({"role": message.role, "content": wrap_untrusted_text(message.content)})
-    messages.append({"role": "user", "content": wrap_untrusted_text(ctx.content)})
+    messages: list[dict] = [
+        {"role": "system", "content": "\n".join(system_parts)},
+        *wrap_history_messages(ctx.history),
+        {"role": "user", "content": wrap_untrusted_text(ctx.content)},
+    ]
     return messages
 
 

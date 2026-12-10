@@ -62,8 +62,9 @@ class MessageCreate(BaseModel):
 
 
 class ChatMessageData(BaseModel):
-    """stream=false 时包络 data 结构（C-CHAT-SSE@1 决策 3）。"""
+    """stream=false 时包络 data 结构（C-CHAT-SSE@1 决策 3 + 阶段7 TC-R1 agents 透传）。"""
 
     user_message: MessageOut
     assistant_message: MessageOut
     remaining_quota: int | None
+    agents: list[str] = []
