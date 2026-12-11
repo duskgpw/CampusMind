@@ -12,6 +12,11 @@
   dimensions=settings.EMBEDDING_DIM 与 encoding_format="float"，返回顺序与输入一一
   对应，多次分批合计写一条 EMBEDDING 流水（Embedding 不做主备切换，由 T9 的 ARQ
   失败重试兜底）。
+- 工具调用（C-GATEWAY-TOOLS@1）：chat 接口按 OpenAI 兼容格式透传可选 tools/tool_choice
+  （缺省时请求体不出现这两个键，保持原 5 键不变）；响应 message.tool_calls 规范化为
+  [{id, type:"function", function:{name, arguments}}]，流式 delta.tool_calls 按 index 拼接
+  （id/type/name 取首片、arguments 累加）。上游未返回 tool_calls 或条目无函数名时返回
+  None 而不抛异常，供上层回退；tools 请求的失败处理仍沿用原有主备容灾与计费逻辑。
 """
 
 import asyncio
@@ -69,6 +74,8 @@ class LLMResult:
     completion_tokens: int
     latency_ms: int
     config_id: str
+    # C-GATEWAY-TOOLS@1：规范化的工具调用；上游未返回时为 None（含未启用 tools 的调用）
+    tool_calls: list[dict] | None = None
 
 
 @dataclass
@@ -105,6 +112,8 @@ class LLMGateway:
         max_tokens: int | None = None,
         model_type: str = "CHAT",
         usage_type: str | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ) -> LLMResult:
         configs = await self._load_configs(model_type)
         if not configs:
@@ -119,8 +128,15 @@ class LLMGateway:
                 break
             start = time.perf_counter()
             try:
-                content, usage = await asyncio.wait_for(
-                    self._request_chat(config, messages, temperature, max_tokens),
+                content, tool_calls, usage = await asyncio.wait_for(
+                    self._request_chat(
+                        config,
+                        messages,
+                        temperature,
+                        max_tokens,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                    ),
                     timeout=remaining,
                 )
             except Exception as exc:
@@ -153,6 +169,7 @@ class LLMGateway:
                 completion_tokens=completion_tokens,
                 latency_ms=latency_ms,
                 config_id=str(config.id),
+                tool_calls=tool_calls,
             )
         raise AiProviderUnavailableError("AI 服务暂时不可用（主备模型均调用失败），请稍后再试")
 
@@ -164,6 +181,8 @@ class LLMGateway:
         max_tokens: int | None = None,
         model_type: str = "CHAT",
         usage_type: str | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ) -> AsyncIterator[StreamChunk]:
         return self._chat_stream(
             messages=messages,
@@ -171,6 +190,8 @@ class LLMGateway:
             max_tokens=max_tokens,
             model_type=model_type,
             usage_type=usage_type or model_type,
+            tools=tools,
+            tool_choice=tool_choice,
         )
 
     async def create_embeddings(self, texts: list[str]) -> list[list[float]]:
@@ -223,6 +244,8 @@ class LLMGateway:
         max_tokens: int | None,
         model_type: str,
         usage_type: str,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ) -> AsyncIterator[StreamChunk]:
         configs = await self._load_configs(model_type)
         if not configs:
@@ -240,8 +263,14 @@ class LLMGateway:
             chunks: list[str] = []
             upstream_usage: dict | None = None
             yielded_any = False
-            aiter = self._iter_stream_deltas(
-                config, messages, temperature, max_tokens
+            tool_calls_acc: dict[int, dict] = {}
+            # 启用 tools 时走支持 delta.tool_calls 的生成器；未启用保持原生成器不变
+            aiter = (
+                self._iter_stream_events(
+                    config, messages, temperature, max_tokens, tools, tool_choice
+                )
+                if tools
+                else self._iter_stream_deltas(config, messages, temperature, max_tokens)
             ).__aiter__()
             try:
                 # 首包阶段：以"首个非空正文 delta"为达标标志（响应头不算）
@@ -250,7 +279,7 @@ class LLMGateway:
                     if wait_for_first <= 0:
                         raise _FirstPacketTimeout("first body deadline exceeded")
                     try:
-                        delta, usage = await asyncio.wait_for(
+                        frame = await asyncio.wait_for(
                             aiter.__anext__(),
                             timeout=wait_for_first,
                         )
@@ -258,12 +287,18 @@ class LLMGateway:
                         raise _FirstPacketTimeout("stream ended before first content") from None
                     except TimeoutError as exc:
                         raise _FirstPacketTimeout("first packet timeout") from exc
+                    delta, tool_deltas, usage = self._split_stream_frame(frame)
                     if usage:
                         upstream_usage = usage
+                    if tool_deltas:
+                        self._merge_tool_call_deltas(tool_calls_acc, tool_deltas)
                     if delta:
                         chunks.append(delta)
                         yielded_any = True
                         yield StreamChunk(delta=delta)
+                        break
+                    if tool_deltas:
+                        # 纯工具调用帧无正文：视为上游已开始产出，结束首包窗口（不下发正文帧）
                         break
                 # 后续阶段：受共享总预算约束；已吐正文时不再允许切换
                 while True:
@@ -271,15 +306,18 @@ class LLMGateway:
                     if remaining <= 0:
                         raise _StreamInterruptedError("total budget exhausted mid-stream")
                     try:
-                        delta, usage = await asyncio.wait_for(
+                        frame = await asyncio.wait_for(
                             aiter.__anext__(), timeout=remaining
                         )
                     except StopAsyncIteration:
                         break
                     except TimeoutError as exc:
                         raise _StreamInterruptedError("stream chunk wait timeout") from exc
+                    delta, tool_deltas, usage = self._split_stream_frame(frame)
                     if usage:
                         upstream_usage = usage
+                    if tool_deltas:
+                        self._merge_tool_call_deltas(tool_calls_acc, tool_deltas)
                     if delta:
                         chunks.append(delta)
                         yielded_any = True
@@ -312,6 +350,7 @@ class LLMGateway:
                 last_error = exc
                 continue
             content = "".join(chunks)
+            tool_calls = self._finalize_tool_calls(tool_calls_acc)
             prompt_tokens, completion_tokens = self._tokens_from(upstream_usage, messages, content)
             latency_ms = self._elapsed_ms(start)
             await self._log_usage(
@@ -333,6 +372,7 @@ class LLMGateway:
                     completion_tokens=completion_tokens,
                     latency_ms=latency_ms,
                     config_id=str(config.id),
+                    tool_calls=tool_calls,
                 ),
             )
             return
@@ -345,8 +385,30 @@ class LLMGateway:
         temperature: float | None,
         max_tokens: int | None,
     ) -> AsyncIterator[tuple[str, dict | None]]:
+        async for delta, _tool_deltas, usage in self._iter_stream_events(
+            config, messages, temperature, max_tokens, None, None
+        ):
+            yield delta, usage
+
+    async def _iter_stream_events(
+        self,
+        config: AiModelConfig,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int | None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> AsyncIterator[tuple[str, list[dict] | None, dict | None]]:
         url = config.base_url.rstrip("/") + "/chat/completions"
-        payload = self._chat_payload(config, messages, temperature, max_tokens, stream=True)
+        payload = self._chat_payload(
+            config,
+            messages,
+            temperature,
+            max_tokens,
+            stream=True,
+            tools=tools,
+            tool_choice=tool_choice,
+        )
         client, request = await net_guard.prepare_safe_request(
             "POST",
             url,
@@ -378,15 +440,17 @@ class LLMGateway:
                         continue
                     usage = obj.get("usage")
                     delta_content = ""
+                    tool_deltas = None
                     choices = obj.get("choices") or []
                     if choices:
                         delta = choices[0].get("delta") or {}
                         delta_content = delta.get("content") or ""
+                        tool_deltas = self._parse_tool_call_deltas(delta.get("tool_calls"))
                         # M03-P1-03：finish_reason 非 null 视为兼容供应商的显式完成标志
                         if choices[0].get("finish_reason") is not None:
                             completed = True
-                    if delta_content or usage:
-                        yield delta_content, usage
+                    if delta_content or tool_deltas or usage:
+                        yield delta_content, tool_deltas, usage
                 if not completed:
                     # 未见 [DONE]/finish_reason 即 EOF → 提前结束（由外层按是否已出正文分流）
                     raise _StreamPrematureEnd("upstream stream ended without completion marker")
@@ -401,9 +465,20 @@ class LLMGateway:
         messages: list[dict],
         temperature: float | None,
         max_tokens: int | None,
-    ) -> tuple[str, dict | None]:
+        *,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
+    ) -> tuple[str, list[dict] | None, dict | None]:
         url = config.base_url.rstrip("/") + "/chat/completions"
-        payload = self._chat_payload(config, messages, temperature, max_tokens, stream=False)
+        payload = self._chat_payload(
+            config,
+            messages,
+            temperature,
+            max_tokens,
+            stream=False,
+            tools=tools,
+            tool_choice=tool_choice,
+        )
         client, request = await net_guard.prepare_safe_request(
             "POST",
             url,
@@ -429,9 +504,12 @@ class LLMGateway:
         data = json.loads(body)
         choices = data.get("choices") or []
         content = ""
+        tool_calls: list[dict] | None = None
         if choices:
-            content = (choices[0].get("message") or {}).get("content") or ""
-        return content, data.get("usage")
+            message = choices[0].get("message") or {}
+            content = message.get("content") or ""
+            tool_calls = self._parse_tool_calls(message)
+        return content, tool_calls, data.get("usage")
 
     async def _request_embeddings(
         self, config: AiModelConfig, batch: list[str]
@@ -496,6 +574,8 @@ class LLMGateway:
         max_tokens: int | None,
         *,
         stream: bool,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ) -> dict:
         payload: dict = {"model": config.model_name, "messages": messages, "stream": stream}
         temp = temperature if temperature is not None else config.temperature
@@ -504,7 +584,131 @@ class LLMGateway:
         max_out = max_tokens if max_tokens is not None else config.max_tokens
         if max_out:
             payload["max_tokens"] = int(max_out)
+        # 未启用/空列表时不写工具字段，保持原请求体形态；tool_choice 仅随 tools 一起出现
+        normalized_tools = self._normalize_tools(tools)
+        if normalized_tools:
+            payload["tools"] = normalized_tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
         return payload
+
+    # ---------- 工具调用（C-GATEWAY-TOOLS@1） ----------
+
+    @staticmethod
+    def _normalize_tools(tools: list[dict] | None) -> list[dict] | None:
+        if not tools:
+            return None
+        normalized = [dict(item) for item in tools if isinstance(item, dict)]
+        return normalized or None
+
+    @staticmethod
+    def _parse_tool_calls(message: dict) -> list[dict] | None:
+        """规范化非流式 message.tool_calls；无有效条目返回 None（不抛异常）。"""
+        raw = (message or {}).get("tool_calls")
+        if not isinstance(raw, list):
+            return None
+        calls: list[dict] = []
+        for pos, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            function = item.get("function") or {}
+            name = function.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            arguments = function.get("arguments")
+            if isinstance(arguments, (dict, list)):
+                arguments = json.dumps(arguments, ensure_ascii=False)
+            elif arguments is None:
+                arguments = ""
+            elif not isinstance(arguments, str):
+                arguments = str(arguments)
+            calls.append(
+                {
+                    "id": item.get("id") or f"call_{pos}",
+                    "type": item.get("type") or "function",
+                    "function": {"name": name, "arguments": arguments},
+                }
+            )
+        return calls or None
+
+    @staticmethod
+    def _parse_tool_call_deltas(raw) -> list[dict] | None:
+        """规范化流式 delta.tool_calls 分片；index 缺省时按分片位置补位。"""
+        if not isinstance(raw, list) or not raw:
+            return None
+        deltas: list[dict] = []
+        for pos, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            index = item.get("index")
+            if not isinstance(index, int):
+                index = pos
+            function = item.get("function") or {}
+            deltas.append(
+                {
+                    "index": index,
+                    "id": item.get("id"),
+                    "type": item.get("type"),
+                    "function": {
+                        "name": function.get("name"),
+                        "arguments": function.get("arguments"),
+                    },
+                }
+            )
+        return deltas or None
+
+    @staticmethod
+    def _merge_tool_call_deltas(acc: dict[int, dict], deltas: list[dict]) -> None:
+        """按 index 拼接：id/type/name 取首个非空值，arguments 逐片累加。"""
+        for item in deltas:
+            try:
+                index = int(item.get("index") or 0)
+            except (TypeError, ValueError):
+                index = 0
+            entry = acc.setdefault(
+                index,
+                {"id": None, "type": None, "function": {"name": None, "arguments": ""}},
+            )
+            if not entry["id"] and item.get("id"):
+                entry["id"] = item["id"]
+            if not entry["type"] and item.get("type"):
+                entry["type"] = item["type"]
+            function = item.get("function") or {}
+            if not entry["function"]["name"] and function.get("name"):
+                entry["function"]["name"] = function["name"]
+            args_delta = function.get("arguments")
+            if isinstance(args_delta, str):
+                entry["function"]["arguments"] += args_delta
+            elif isinstance(args_delta, (dict, list)):
+                entry["function"]["arguments"] += json.dumps(args_delta, ensure_ascii=False)
+
+    @staticmethod
+    def _finalize_tool_calls(acc: dict[int, dict]) -> list[dict] | None:
+        if not acc:
+            return None
+        calls: list[dict] = []
+        for pos, index in enumerate(sorted(acc)):
+            entry = acc[index]
+            name = entry["function"]["name"]
+            if not name:
+                continue
+            calls.append(
+                {
+                    "id": entry["id"] or f"call_{pos}",
+                    "type": entry["type"] or "function",
+                    "function": {"name": name, "arguments": entry["function"]["arguments"] or ""},
+                }
+            )
+        return calls or None
+
+    @staticmethod
+    def _split_stream_frame(frame) -> tuple[str, list[dict] | None, dict | None]:
+        """兼容 (content, tool_deltas, usage) 与可替换生成器的旧 (content, usage) 帧。"""
+        if len(frame) == 2:
+            content, usage = frame
+            return content or "", None, usage
+        content, tool_deltas, usage = frame
+        return content or "", tool_deltas, usage
 
     def _upstream_read_timeout(self, config: AiModelConfig) -> float:
         return float(config.timeout_seconds or 30)

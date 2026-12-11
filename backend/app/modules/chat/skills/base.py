@@ -30,6 +30,9 @@ class SkillContext:
     guide_context: ServiceGuide | None = None
     tool_results: str | None = None       # <tool_results> 段（无命中为 None）
     gateway: Any = None                   # LLMGateway
+    # C-ORCH-CONTEXT@1：SEQUENTIAL 第 N 步的前序输出映射 {前序 agent_key: answer}；
+    # SINGLE/PARALLEL 与首步为空字典
+    prior_outputs: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

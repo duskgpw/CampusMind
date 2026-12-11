@@ -36,6 +36,12 @@ class AgentRegistry(Base):
     model_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="CHAT", server_default="CHAT"
     )
+    allowed_roles: Mapped[list] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[\"STUDENT\", \"TEACHER\", \"ADMIN\"]'::jsonb"),
+    )
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
@@ -73,6 +79,9 @@ class AgentRunLog(Base):
     )
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    personal_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("personal_tasks.id", ondelete="SET NULL"), nullable=True
     )
     route_decision: Mapped[str] = mapped_column(String(64), nullable=False)
     agents_involved: Mapped[list] = mapped_column(

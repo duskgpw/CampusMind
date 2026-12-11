@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.deps import get_current_tenant, get_current_user
+from app.common.exceptions import BadRequestError
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
 from app.core.redis import get_redis
@@ -27,6 +28,7 @@ from app.modules.chat.schemas import (
     MessageCreate,
     MessageOut,
 )
+from app.modules.quotas.service import QuotaService
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["chat"])
 
@@ -133,6 +135,11 @@ async def post_message(
 ) -> Envelope[ChatMessageData] | StreamingResponse:
     """发送消息：stream=true 返回五类事件帧 SSE 流；stream=false 返回标准包络。"""
     conversation = await service.get_owned_conversation(session, conversation_id, current_user)
+    # 输入长度上限由租户配额策略决定：必须在 SSE 流开始前校验，超限直接 400 标准包络
+    quota = QuotaService(session, redis, str(tenant.id))
+    max_input_chars = await quota.get_max_input_chars(current_user.role)
+    if len(payload.content) > max_input_chars:
+        raise BadRequestError(f"消息长度超出上限（{max_input_chars} 字），请精简后重试")
     # 限流与配额校验必须在 SSE 流开始前完成：429 才能由全局异常处理器返回标准包络
     await service.precheck_message(session=session, redis=redis, tenant=tenant, user=current_user)
     if payload.stream:

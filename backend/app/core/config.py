@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     RETRIEVAL_MIN_SCORE: float = 0.45
     # 分类优先检索的质量门：低于此值视为弱命中，需合并全库检索（中文跨句相似度常落 0.46~0.55）
     RETRIEVAL_STRONG_SCORE: float = 0.58
+    # V1.1 编排入口（AgentOrchestrator.execute_v11）的整任务预算：显式传参覆盖，
+    # 不写回 orchestrator.TASK_TIMEOUT_SECONDS=30 / AGENT_TIMEOUT_SECONDS=20 基线常量
+    V11_TASK_TIMEOUT_SECONDS: int = 45
     UPLOAD_DIR: str = "/storage/uploads"
     MAX_UPLOAD_MB: int = 20
     INITIAL_ADMIN_EMAIL: str | None = None

@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_user, require_roles
+from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
 from app.models import User
@@ -40,8 +40,7 @@ def _request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
 
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+
 
 
 def _service(db: AsyncSession, user: User) -> KnowledgeService:
@@ -78,7 +77,7 @@ async def create_category(
     user: User = Depends(get_current_user),
 ):
     category = await _service(db, user).create_category(
-        payload, actor_id=str(user.id), ip_address=_client_ip(request)
+        payload, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -99,7 +98,7 @@ async def update_category(
     user: User = Depends(get_current_user),
 ):
     category = await _service(db, user).update_category(
-        category_id, payload, actor_id=str(user.id), ip_address=_client_ip(request)
+        category_id, payload, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -119,7 +118,7 @@ async def delete_category(
     user: User = Depends(get_current_user),
 ):
     await _service(db, user).delete_category(
-        category_id, actor_id=str(user.id), ip_address=_client_ip(request)
+        category_id, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -190,7 +189,7 @@ async def upload_document(
         effective_status=effective_status,
         expires_at=expires_at,
         uploaded_by=str(user.id),
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
     )
     return Envelope(
         code="OK",
@@ -234,7 +233,7 @@ async def update_document(
     user: User = Depends(get_current_user),
 ):
     document = await _service(db, user).update_document(
-        document_id, payload, actor_id=str(user.id), ip_address=_client_ip(request)
+        document_id, payload, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -255,7 +254,7 @@ async def reindex_document(
     user: User = Depends(get_current_user),
 ):
     document = await _service(db, user).reindex_document(
-        document_id, actor_id=str(user.id), ip_address=_client_ip(request)
+        document_id, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -272,7 +271,7 @@ async def reindex_all(
     user: User = Depends(get_current_user),
 ):
     queued = await _service(db, user).reindex_all(
-        actor_id=str(user.id), ip_address=_client_ip(request)
+        actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",
@@ -292,7 +291,7 @@ async def delete_document(
     user: User = Depends(get_current_user),
 ):
     await _service(db, user).delete_document(
-        document_id, actor_id=str(user.id), ip_address=_client_ip(request)
+        document_id, actor_id=str(user.id), ip_address=get_client_ip(request)
     )
     return Envelope(
         code="OK",

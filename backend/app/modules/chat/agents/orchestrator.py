@@ -13,11 +13,14 @@ AiProviderUnavailableError（由 chat 层映射为 SSE error 帧，不写 done�
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import AsyncIterator
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +32,7 @@ from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.agent_models import AgentRunLog
 from app.modules.chat.agents.registry import AgentRegistryService
 from app.modules.chat.intent_router import IntentDecision
+from app.modules.chat.models import Message
 from app.modules.chat.prompts import (
     SYSTEM_RULES_BLOCK,
     wrap_history_messages,
@@ -63,6 +67,13 @@ _GUIDE_SIMILARITY = 0.50
 # C-MASTER-MERGE@1：单次推理预算（阶段7审批裁决：优先保障多 Agent 完整不截断，Master <=800 / 子 <=350）
 _MASTER_MAX_TOKENS = 800
 _SUBAGENT_MAX_TOKENS = 320
+
+# C-ORCH-CONTEXT@1：settings.V11_TASK_TIMEOUT_SECONDS 缺省时的回退值（仅 V1.1 入口使用）
+_V11_TASK_TIMEOUT_FALLBACK = 45
+# 只读工具：仅此类工具允许以独立 session 并行执行（无写副作用）
+_READ_TOOL_NAMES = frozenset({"kb_search", "doc_search", "datetime"})
+_TOOL_SNIPPET_MAX_CHARS = 200
+_TOOL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass
@@ -106,6 +117,8 @@ class _SubagentGateway:
         max_tokens: int | None = None,
         model_type: str = "CHAT",
         usage_type: str | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ):
         capped = _SUBAGENT_MAX_TOKENS if max_tokens is None else min(int(max_tokens), _SUBAGENT_MAX_TOKENS)
         return self._gateway.chat_completion_stream(
@@ -114,6 +127,31 @@ class _SubagentGateway:
             max_tokens=capped,
             model_type=model_type,
             usage_type="CHAT_SUBAGENT",
+            tools=tools,
+            tool_choice=tool_choice,
+        )
+
+    async def chat_completion(
+        self,
+        *,
+        messages: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        model_type: str = "CHAT",
+        usage_type: str | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
+    ):
+        # 与 stream 包装对齐：透传 tools/tool_choice，并固定 CHAT_SUBAGENT（不扣用户次数）
+        capped = _SUBAGENT_MAX_TOKENS if max_tokens is None else min(int(max_tokens), _SUBAGENT_MAX_TOKENS)
+        return await self._gateway.chat_completion(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=capped,
+            model_type=model_type,
+            usage_type="CHAT_SUBAGENT",
+            tools=tools,
+            tool_choice=tool_choice,
         )
 
 
@@ -136,12 +174,16 @@ class AgentOrchestrator:
         user,
         conversation,
         gateway,
+        message_id: uuid.UUID | str | None = None,
     ) -> None:
         self._session = session
         self._tenant_id = str(tenant_id)
         self._user = user
         self._conversation = conversation
         self._gateway = gateway
+        # REQ-BASE-03：本次请求的用户消息 ID，由调用方显式传入；未传则执行时解析
+        self._message_id: uuid.UUID | None = None
+        self._explicit_message_id = message_id
         self._registry = AgentRegistryService(session, str(tenant_id))
         # C-GUIDE-EVIDENCE@1：同一请求内指南表只查一次（并行分支共享只读结果）
         self._guide_chunks: list[RetrievedChunk] | None = None
@@ -233,11 +275,21 @@ class AgentOrchestrator:
         history: list,
         guide_context,
         tool_results: str | None,
+        task_timeout_seconds: float | None = None,
+        message_id: uuid.UUID | str | None = None,
     ) -> AsyncIterator[StreamEvent]:
         # 整任务超时（M04-P2-01）：顺序多 Agent 累加耗时不得突破 TASK_TIMEOUT_SECONDS，
         # 超限即中止并按失败语义抛 AiProviderUnavailableError（下游仅发 error 帧）。
+        # V1.1 入口（execute_v11）以 task_timeout_seconds 显式覆盖，TASK_TIMEOUT_SECONDS
+        # 常量本身保持 30 不变（137 基线依赖）。
+        timeout_seconds = float(
+            TASK_TIMEOUT_SECONDS if task_timeout_seconds is None else task_timeout_seconds
+        )
+        self._message_id = await self._resolve_message_id(
+            message_id if message_id is not None else self._explicit_message_id
+        )
         try:
-            async with asyncio.timeout(TASK_TIMEOUT_SECONDS):
+            async with asyncio.timeout(timeout_seconds):
                 async for event in self._execute_impl(
                     plan,
                     intent=intent,
@@ -256,11 +308,48 @@ class AgentOrchestrator:
                 intent=intent,
                 status="FAILED",
                 error_code="TASK_TIMEOUT",
-                duration_ms=int(TASK_TIMEOUT_SECONDS * 1000),
+                duration_ms=int(timeout_seconds * 1000),
                 involved=[],
                 answer_chars=0,
             )
             raise AiProviderUnavailableError("AI 服务繁忙，请稍后再试") from exc
+
+    async def execute_v11(
+        self,
+        plan: AgentPlan,
+        *,
+        intent: IntentDecision,
+        content: str,
+        history: list,
+        guide_context,
+        tool_results: str | None,
+        message_id: uuid.UUID | str | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """V1.1 编排入口：整任务预算显式取 settings.V11_TASK_TIMEOUT_SECONDS（默认 45）。
+
+        仅作为显式传参覆盖，不写回模块级 TASK_TIMEOUT_SECONDS / AGENT_TIMEOUT_SECONDS 常量，
+        保证 137 基线（30s/20s）在 execute() 路径上保持不变。
+        """
+        timeout_seconds = self._v11_task_timeout()
+        async for event in self.execute(
+            plan,
+            intent=intent,
+            content=content,
+            history=history,
+            guide_context=guide_context,
+            tool_results=tool_results,
+            task_timeout_seconds=timeout_seconds,
+            message_id=message_id,
+        ):
+            yield event
+
+    @staticmethod
+    def _v11_task_timeout() -> float:
+        raw = getattr(settings, "V11_TASK_TIMEOUT_SECONDS", _V11_TASK_TIMEOUT_FALLBACK)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return float(_V11_TASK_TIMEOUT_FALLBACK)
 
     async def _execute_impl(
         self,
@@ -367,6 +456,7 @@ class AgentOrchestrator:
         self, plan: AgentPlan, base_ctx: SkillContext, *, content: str, history: list
     ) -> _MergeOutcome:
         if plan.execution_mode == "PARALLEL":
+            # PARALLEL 语义不变：各子 Agent 互不依赖，不注入 prior_outputs
             raw = await asyncio.gather(
                 *[self._run_subagent(key, skill, base_ctx) for key, skill in plan.items],
                 return_exceptions=True,
@@ -374,11 +464,22 @@ class AgentOrchestrator:
             results = list(zip([key for key, _ in plan.items], raw))
         else:
             results = []
+            # REQ-AGENT-02：SEQUENTIAL 第 N 步注入前 N-1 步 {agent_key: answer}
+            prior_outputs: dict[str, str] = {}
             for key, skill in plan.items:
+                step_ctx = (
+                    replace(base_ctx, prior_outputs=dict(prior_outputs))
+                    if prior_outputs
+                    else base_ctx
+                )
                 try:
-                    results.append((key, await self._run_subagent(key, skill, base_ctx)))
+                    result = await self._run_subagent(key, skill, step_ctx)
                 except Exception as exc:  # noqa: BLE001 - 单子 Agent 失败降级
                     results.append((key, exc))
+                    continue
+                if result.answer:
+                    prior_outputs[key] = result.answer
+                results.append((key, result))
 
         sub_results: list[tuple[str, _SubagentResult]] = []
         involved: list[str] = []
@@ -461,6 +562,127 @@ class AgentOrchestrator:
                         finished = event.data
             await item_session.commit()
             return _SubagentResult(answer="".join(pieces).strip(), chunks=chunks, finished=finished)
+
+    # ---------- 读工具并行执行（REQ-AGENT-03 / C-ORCH-CONTEXT@1） ----------
+
+    async def run_read_tools(
+        self, tool_calls: list[dict], *, timeout_seconds: float | None = None
+    ) -> list[dict]:
+        """同轮多个 READ 工具以 asyncio.gather 并行执行，每个调用使用独立 AsyncSession。
+
+        同一 AsyncSession 不可并发，故每个工具在独立 SessionLocal 中执行；整轮预算默认取
+        settings.V11_TASK_TIMEOUT_SECONDS（45）。单工具失败或整轮超时以 OpenAI tool 消息的
+        错误内容返回，交由上层模型回退，不向上抛异常。
+        """
+        calls = list(tool_calls or [])[:MAX_TOOL_CALLS]
+        if not calls:
+            return []
+        total = (
+            float(timeout_seconds) if timeout_seconds is not None else self._v11_task_timeout()
+        )
+        try:
+            async with asyncio.timeout(total):
+                gathered = await asyncio.gather(
+                    *[self._run_read_tool(call) for call in calls],
+                    return_exceptions=True,
+                )
+        except TimeoutError:
+            logger.warning("读工具并行执行超时（>%ss）", total)
+            return [self._tool_error_message(call, "TOOL_TIMEOUT") for call in calls]
+        messages: list[dict] = []
+        for call, result in zip(calls, gathered):
+            if isinstance(result, Exception):
+                messages.append(
+                    self._tool_error_message(
+                        call, f"{type(result).__name__}: {result}"
+                    )
+                )
+            else:
+                messages.append(result)
+        return messages
+
+    async def _run_read_tool(self, call: dict) -> dict:
+        name, arguments, call_id = self._parse_tool_call(call)
+        if name not in _READ_TOOL_NAMES:
+            return self._tool_message(
+                call_id, name, {"error": f"unsupported READ tool: {name}"}
+            )
+        if name == "datetime":
+            payload = {
+                "datetime": datetime.now(_TOOL_TIMEZONE).isoformat(timespec="seconds")
+            }
+            return self._tool_message(call_id, name, payload)
+        try:
+            async with SessionLocal() as tool_session:
+                payload = await self._search_tool(name, arguments, tool_session)
+                await tool_session.commit()
+        except Exception as exc:  # noqa: BLE001 - 单工具失败以错误内容回退给模型
+            logger.warning("读工具 %s 执行失败：%s", name, exc)
+            return self._tool_message(
+                call_id, name, {"error": f"{type(exc).__name__}: {exc}"}
+            )
+        return self._tool_message(call_id, name, payload)
+
+    async def _search_tool(self, name: str, arguments: dict, session) -> dict:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            raise ValueError("query 不能为空")
+        gateway = LLMGateway(
+            session,
+            self._tenant_id,
+            user_id=str(self._user.id),
+            conversation_id=str(self._conversation.id),
+        )
+        embeddings = await gateway.create_embeddings([query])
+        chunks = await KnowledgeRetriever(session, self._tenant_id).search(
+            query_embedding=embeddings[0]
+        )
+        document_id = str(arguments.get("document_id") or "").strip()
+        if name == "doc_search" and document_id:
+            chunks = [chunk for chunk in chunks if str(chunk.document_id) == document_id]
+        return {
+            "tool": name,
+            "results": [
+                {
+                    "document_id": str(chunk.document_id),
+                    "title": chunk.title,
+                    "content": (chunk.content or "")[:_TOOL_SNIPPET_MAX_CHARS],
+                    "similarity": round(float(chunk.similarity), 4),
+                    "source_url": chunk.source_url,
+                }
+                for chunk in chunks
+            ],
+        }
+
+    @staticmethod
+    def _parse_tool_call(call: dict) -> tuple[str, dict, str]:
+        """解析 OpenAI tool_call（兼容扁平 {name, arguments}），返回 (name, arguments, call_id)。"""
+        raw = call if isinstance(call, dict) else {}
+        function = raw.get("function") if isinstance(raw.get("function"), dict) else raw
+        name = str(function.get("name") or "").strip()
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments) if arguments.strip() else {}
+            except json.JSONDecodeError:
+                arguments = {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        call_id = str(raw.get("id") or raw.get("tool_call_id") or name or "tool")
+        return name, arguments, call_id
+
+    def _tool_error_message(self, call: dict, error: str) -> dict:
+        name, _, call_id = self._parse_tool_call(call)
+        return self._tool_message(call_id, name, {"error": error})
+
+    @staticmethod
+    def _tool_message(call_id: str, name: str, payload: dict) -> dict:
+        return {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": name,
+            "content": json.dumps(payload, ensure_ascii=False),
+        }
 
     async def _master_merge(
         self,
@@ -704,6 +926,38 @@ class AgentOrchestrator:
 
     # ---------- 执行日志 ----------
 
+    async def _resolve_message_id(
+        self, explicit: uuid.UUID | str | None = None
+    ) -> uuid.UUID | None:
+        """解析本次请求的用户消息 ID（REQ-BASE-03）。
+
+        优先用调用方显式传入值；未传时取本会话最新一条 user 消息（chat 层在编排前已提交）。
+        都拿不到（如消息未持久化）时返回 None —— 表示「无法确定真实消息」，不伪造占位值。
+        """
+        raw = explicit if explicit is not None else self._explicit_message_id
+        if raw:
+            try:
+                return raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
+            except (TypeError, ValueError):
+                logger.warning("agent_run_logs.message_id 传入值非法，按无 ID 处理：%r", raw)
+                return None
+        try:
+            row = (
+                await self._session.execute(
+                    select(Message.id)
+                    .where(
+                        Message.conversation_id == self._conversation.id,
+                        Message.role == "user",
+                    )
+                    .order_by(Message.created_at.desc())
+                    .limit(1)
+                )
+            ).first()
+        except Exception:  # noqa: BLE001 - 取不到 ID 不阻断回答
+            logger.warning("查询 message_id 失败，执行日志 message_id 置空", exc_info=True)
+            return None
+        return row[0] if row is not None else None
+
     async def _write_log(
         self,
         *,
@@ -727,7 +981,7 @@ class AgentOrchestrator:
                     tenant_id=uuid.UUID(self._tenant_id),
                     task_id=uuid.uuid4(),
                     conversation_id=self._conversation.id,
-                    message_id=None,
+                    message_id=self._message_id,
                     user_id=self._user.id,
                     route_decision=intent.intent_type,
                     agents_involved=list(involved or plan.agents),

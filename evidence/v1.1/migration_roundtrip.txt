@@ -1,0 +1,48 @@
+CampusMind V1.1 迁移往返实测记录（migration_roundtrip）
+=====================================================
+
+环境
+- 容器：campusmind-api（挂载 ./backend:/app）、campusmind-postgres
+- 独立库：campusmind_v11_mig（新建空库，与 pytest 的 campusmind_test 隔离）
+- DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind_v11_mig
+- 执行时间：2026-12-11
+
+命令与结果（真实输出）
+1) alembic upgrade head
+   INFO  Running upgrade  -> 0001
+   INFO  Running upgrade 0001 -> 0002
+   INFO  Running upgrade 0002 -> 0003
+   INFO  Running upgrade 0003 -> 0004
+   EXIT = 0
+   public 表数 = 38（37 业务表 + alembic_version）
+
+2) alembic downgrade 0002
+   INFO  Running downgrade 0004 -> 0003
+   INFO  Running downgrade 0003 -> 0002
+   EXIT = 0
+   public 表数 = 19（18 既有表 + alembic_version）
+
+3) alembic upgrade head（再次）
+   INFO  Running upgrade 0002 -> 0003
+   INFO  Running upgrade 0003 -> 0004
+   EXIT = 0
+   public 表数 = 38
+
+4) 外键断言
+   SELECT conname FROM pg_constraint → 命中 fk_personal_profiles_class_id
+
+结论
+- 三条命令退出码均为 0，无 UndefinedTable / ForeignKeyViolation。
+- 0003 只建 personal_profiles.class_id 普通列；该外键仅在 0004 后存在（downgrade 0002 后随之移除）。
+- 37 张业务表口径成立（18 现有 + 19 新增）。
+
+限制
+- 本轮只验证结构往返；未插入业务数据，未验证种子/查询行为。
+- 本次迁移执行不改变 campusmind_test 库；但新增列（agent_registry.allowed_roles）与旧测试库表不兼容，
+  回归前已重建 campusmind_test（dropdb → createdb）。
+
+迁移后回归（2026-12-11，容器内）
+  docker exec -e TEST_DATABASE_URL=...campusmind_test -e TEST_REDIS_URL=redis://redis:6379/15 \
+    campusmind-api python -m pytest -q --tb=short
+  137 passed, 1 warning in 133.91s
+  PYTEST_EXIT = 0

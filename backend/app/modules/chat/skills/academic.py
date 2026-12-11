@@ -17,6 +17,7 @@ from app.modules.chat.skills.base import (
     build_citations,
     finished_event,
 )
+from app.modules.chat.skills.configurable import resolve_duty_prompt
 
 _ACADEMIC_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
@@ -30,7 +31,7 @@ _ACADEMIC_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
 def _build_messages(ctx: SkillContext) -> list[dict]:
     chunks = ctx.retrieved_chunks or []
-    system_parts = [_ACADEMIC_PROMPT, "", wrap_untrusted_docs(chunks)]
+    system_parts = [resolve_duty_prompt(ctx, _ACADEMIC_PROMPT), "", wrap_untrusted_docs(chunks)]
     if not chunks:
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
     else:
@@ -49,6 +50,7 @@ class AcademicSkill(BaseAgentSkill):
     skill_id = "academic"
     display_name = "教务学业 Agent"
     supported_intents = ("ACADEMIC",)
+    default_system_prompt = _ACADEMIC_PROMPT
     knowledge_categories = ("academic_affairs", "student_handbook", "aid_policy", "colleges", "school_overview")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:

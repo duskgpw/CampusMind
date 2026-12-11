@@ -1,6 +1,7 @@
 # CampusMind V1.0 现有系统架构分析 (`CURRENT_ARCHITECTURE.md`)
 
 - **文档目的**：基于实际源码与配置文件，还原 CampusMind 现有（V1.0 / 阶段 7 冻结基线）真实系统架构、核心调用链、部署拓扑与优缺点评估。
+- **修订记录（2026-12-11，R2 整改）**：依据 `review/V1.1_INDEPENDENT_REVIEW_DIFF.md` §2.2/§2.3（D-02/D-04/D-06/D-07、L-03/L-06）与 `V1.1_BLOCKER_RESOLUTION_MATRIX.md` G-20 修订：`tenant_id` 覆盖口径改为 **16/18** 并标注 `messages` 隔离弱点；个人查询拦截改为「命中词典/正则时确定性拒答 + 依赖 LLM 分类无二次兜底」；内置工具改为「日期时间 + 受限算术表达式」；备用模型异构容灾改为**待验证**。**架构结论方向不变**；未实跑项一律标注「未验证/待验证」。
 
 ---
 
@@ -36,13 +37,13 @@ flowchart TB
     end
 
     subgraph DataInfra["数据与存储层"]
-        PG["PostgreSQL 16 + pgvector<br/>18 张业务表 + HNSW 余弦索引 (1024 维)"]
+        PG["PostgreSQL 16 + pgvector<br/>18 张业务表（tenant_id 覆盖 16/18）<br/>HNSW 余弦索引 (1024 维)"]
         Redis["Redis 7<br/>JWT 黑名单/吊销 | ZSET 滑窗限流 | 配额策略缓存 | 工单日序号 | ARQ 队列"]
         Disk["本地磁盘卷 (UPLOAD_DIR=/storage/uploads)"]
     end
 
     subgraph External["外部模型服务 (OpenAI 兼容 HTTP API)"]
-        LLM["Chat LLM (DeepSeek 等)"]
+        LLM["Chat LLM (PRIMARY/BACKUP)<br/>端点由管理端 DB ai_model_configs 录入<br/>异构容灾未验证 (D-07 待验证)"]
         EMB["Embedding API (百炼 text-embedding-v3)"]
     end
 
@@ -81,9 +82,9 @@ flowchart TB
    - 调用 `intent_router.route_intent`：先过关键词/正则快速通道（含多轮短指代词旁路 `_should_bypass_quick_route`），未命中则调轻量 LLM（`usage_type="INTENT_ROUTER"`，不扣用户次数）输出 7 类意图之一与改写查询 `rewritten_query`。
    - 立即持久化用户 `Message`（防止断流丢失提问）。
 3. **编排与检索**（`AgentOrchestrator`）：
-   - `resolve_plan()`：`OUT_OF_SCOPE_PRIVATE` 与 `GENERAL` 走顶部确定性短路；其余意图从 `AgentRegistryService.list_enabled()` 过滤可用 Agent 并映射到内置 `BaseAgentSkill`。
+   - `resolve_plan()`：`OUT_OF_SCOPE_PRIVATE` 与 `GENERAL` 走顶部确定性短路；其余意图从 `AgentRegistryService.list_enabled()` 过滤可用 Agent 并映射到内置 `BaseAgentSkill`。**降级链（L-03 补漏）**：`intent.agents` 优先 → 注册表非空但候选全被禁用则强制降级 `general`（`orchestrator.py:198-202`）→ 注册表为空才按意图兜底（`:203-206`）；随后按模式截断候选（SINGLE→1、PARALLEL→2、其他→3）。
    - 发送 `meta` SSE 帧（含 `intent_type`、`stage`、`agents`）。
-   - 执行前置确定性内置工具 `run_builtin_tools()`（仅日期与 AST 安全四则运算）。
+   - 执行前置确定性内置工具 `run_builtin_tools()`（**日期时间 + 受限算术表达式**：AST 白名单含 `%`/`//`/`**` 与一元正负，结果上限 `1e15`、幂指数上限 100；D-04 修正，原「仅四则运算」为低估）。工具结果以 `<tool_results>` 文本注入 5 个 Skill 的 system prompt（`service.py:380` → `orchestrator.py:235,293` → `skills/base.py:31`），由模型自觉采用，无结构化约束。
    - `execute()`：单 Agent 流式直出 `citations`/`delta`；多 Agent 走 `_execute_multi_agent`（子调用使用 `_SubagentGateway` 标记 `CHAT_SUBAGENT` 不扣次，限制 `_SUBAGENT_MAX_TOKENS=320`，再由 `_master_merge` 汇总为单个 H1 且限制 `_MASTER_MAX_TOKENS=800`）。
    - 写入 `agent_run_logs`（独立 `SessionLocal()` 短事务，确保全失败抛异常时日志不回滚丢失）。
 4. **落库与收尾**：
@@ -129,11 +130,11 @@ flowchart TB
 
 ### 主要优点
 1. **清晰的模块化单体边界**：11 个后端模块职责内聚，Router / Schema / Service / Model 分层规范，事务边界明确（写操作+审计日志同事务提交，耗时日志使用独立短事务）。
-2. **高可靠 AI 网关与安全底座**：SSRF 出站 IP 绑定校验（防 DNS 重绑定）、AES-256-GCM 密钥存储、Argon2id + 纳秒级 JWT 吊销、SSE 流前配额校验、首包 8s 无正文主备切换、XML 不可信边界沙箱均已工程化落地。
+2. **高可靠 AI 网关与安全底座**：SSRF 出站 IP 绑定校验（防 DNS 重绑定）、AES-256-GCM 密钥存储、Argon2id + 纳秒级 JWT 吊销、SSE 流前配额校验、首包 8s 无正文主备切换、XML 不可信边界沙箱均已工程化落地。**边界（D-07）**：主备切换代码路径已实现，但「备用为真实异构模型」**未验证**——端点由管理端 DB `ai_model_configs` 录入，仓库配置层无定义，现有证据仅支撑备用 qwen-plus 遇 403/429。
 3. **健壮的 RAG 检索降级策略**：双阈值质量门（0.45 过滤 + 0.58 强命中短路）、按文档聚合 1:1 引用对齐、0 命中强制拒答、扫描件拦截。
-4. **租户字段全面预埋**：全部 18 张表均带有 `tenant_id`，为未来多校扩展奠定了良好地基。
+4. **租户字段大面积预埋（D-06 修正为 16/18）**：18 张表中 **16 张**含 `tenant_id` 外键；例外为 `tenants`（租户根表，`tenants/models.py:14-36`）与 `messages`（无 `tenant_id`，仅经 `conversation_id` 间接归属会话租户，`chat/models.py:40-60`）。**`messages` 缺直接租户列属真实隔离弱点**：跨租户越权只能靠会话关联校验兜底，V1.1 新表必须显式带 `tenant_id`。原「全部 18 张表均带 `tenant_id`」不成立。
 
 ### 结构性局限（面向 V1.1 升级）
-1. **纯公共服务定位，无个人数据空间**：所有知识库、公告、指南均属校级公共资源；`OUT_OF_SCOPE_PRIVATE` 直接阻断一切个人查询。
-2. **Agent 与 Tool 体系停留在“静态路由+提示词生成”层**：缺乏工具执行协议、权限校验、人机确认状态机和数据库读写闭环。
-3. **跨模块能力未彻底打通**：例如 `NoticeService.list_published_for_ai` / `FaqService.list_for_ai` 未被 Agent 消费；`QuotaPolicy.max_input_chars` 未动态接入对话校验；`ai_gateway`/`knowledge` 后台路由未复用 `get_client_ip`。
+1. **纯公共服务定位，无个人数据空间**：所有知识库、公告、指南均属校级公共资源。个人查询拦截现状（D-02 修正）：`intent_router.py:115-116` 命中 `PRIVATE_HINTS`/`_PRIVATE_PATTERNS` 时确定性拒答且不调 LLM，但「我的考试安排/我选了哪些课」等表述会落入 `ACADEMIC` 路由；`_should_bypass_quick_route`（`:102-109,157`）在历史非空且短问句含指代词时绕过快速通道、转由 LLM 分类（`:174-189`），**无二次兜底**——即「非一刀切拦截，而是漏拦风险」。
+2. **Agent 与 Tool 体系停留在“静态路由+提示词生成”层**：缺乏工具执行协议、权限校验、人机确认状态机和数据库读写闭环。**能力口径**：Skill 具备**受限只读**检索能力（`SkillContext.session` → `orchestrator.py:562-641,653-703`），但**无写能力、无 ReAct 循环**（D-03）；角色**未参与调度与工具鉴权**，仅在 `SkillContext.user` 中透传（D-05）。
+3. **跨模块能力未彻底打通**：例如 `NoticeService.list_published_for_ai` / `FaqService.list_for_ai` 未被 Agent 消费；`QuotaPolicy.max_input_chars` 未动态接入对话校验（`QuotaService.get_role_policy` 已实现但零调用）；IP 采集口径不统一限于 `ai_gateway`/`knowledge` 两处 admin_router 未复用共享 `get_client_ip`（`common/deps.py:28-38`），其余 `auth`/`users`/`notices`/`guides`/`tickets` 5 个模块已复用（L-06 限定）。

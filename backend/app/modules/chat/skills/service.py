@@ -17,6 +17,7 @@ from app.modules.chat.skills.base import (
     build_citations,
     finished_event,
 )
+from app.modules.chat.skills.configurable import resolve_duty_prompt
 
 _SERVICE_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
@@ -39,7 +40,7 @@ def _guide_context_text(ctx: SkillContext) -> str | None:
 
 def _build_messages(ctx: SkillContext) -> list[dict]:
     chunks = ctx.retrieved_chunks or []
-    system_parts = [_SERVICE_PROMPT, "", wrap_untrusted_docs(chunks)]
+    system_parts = [resolve_duty_prompt(ctx, _SERVICE_PROMPT), "", wrap_untrusted_docs(chunks)]
     if not chunks and ctx.guide_context is None:
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
     elif chunks:
@@ -63,6 +64,7 @@ class ServiceSkill(BaseAgentSkill):
     skill_id = "service"
     display_name = "办事指南 Agent"
     supported_intents = ("SERVICE_GUIDE",)
+    default_system_prompt = _SERVICE_PROMPT
     knowledge_categories = ("service_guides", "student_handbook", "academic_affairs", "life_service")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:

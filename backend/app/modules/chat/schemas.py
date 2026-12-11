@@ -1,7 +1,8 @@
 """chat 模块 Pydantic Schema（API_SPECIFICATION.md §4.1 / §4.2）。
 
 请求/响应字段 100% 对齐 API_SPECIFICATION.md，禁止增删字段；
-输入长度上限 2000 字与 quota_policies 种子约定一致，由 Pydantic 校验兜底。
+输入长度上限由 QuotaPolicy.max_input_chars 在路由层动态校验（缺省回退 2000），
+Schema 不再硬编码上限。
 """
 
 import uuid
@@ -56,7 +57,9 @@ class ConversationDetailOut(ConversationOut):
 
 
 class MessageCreate(BaseModel):
-    content: str = Field(min_length=1, max_length=2000)
+    # 上限由 QuotaService.get_max_input_chars(user.role) 在 chat/router.post_message 校验，
+    # 超出时返回 400 BAD_REQUEST（且不开启 SSE）。
+    content: str = Field(min_length=1)
     stream: bool = True
     guide_context_id: uuid.UUID | None = None
 

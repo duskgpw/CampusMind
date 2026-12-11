@@ -30,6 +30,12 @@ from app.modules.guides.router import router as guides_router
 from app.modules.knowledge.admin_router import admin_knowledge_router
 from app.modules.notices.admin_router import admin_notices_router
 from app.modules.notices.router import router as notices_router
+from app.modules.personal.knowledge_router import personal_knowledge_router
+from app.modules.personal.notification_router import (
+    router as personal_notification_router,
+)
+from app.modules.personal.profile_router import personal_profile_router
+from app.modules.personal.task_router import personal_task_router
 from app.modules.quotas.admin_router import admin_quota_router
 from app.modules.quotas.router import quotas_router
 from app.modules.quotas.usage_router import admin_usage_router
@@ -187,3 +193,8 @@ app.include_router(admin_models_router)  # /api/v1/admin/ai-models
 app.include_router(admin_knowledge_router)  # /api/v1/admin/knowledge
 app.include_router(chat_router)  # /api/v1/conversations
 app.include_router(admin_agents_router)  # /api/v1/admin/agents & /agent-runs
+# personal 域（V1.1）：各 router 自带 /api/v1 前缀，此处不重复加前缀
+app.include_router(personal_profile_router)  # /api/v1/personal
+app.include_router(personal_knowledge_router)  # /api/v1/personal/knowledge
+app.include_router(personal_task_router)  # /api/v1/personal（tasks/schedules）
+app.include_router(personal_notification_router)  # /api/v1/personal/notifications

@@ -29,6 +29,8 @@ logger = logging.getLogger("app.quotas")
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 POLICY_CACHE_TTL_SECONDS = 60
+# 角色无策略记录（含 ADMIN）时的对话输入长度兜底上限，与 0001 迁移的列默认值一致
+DEFAULT_MAX_INPUT_CHARS = 2000
 
 
 def policy_cache_key(tenant_id: str) -> str:
@@ -100,6 +102,15 @@ class QuotaService:
     async def get_role_policy(self, role: str) -> dict | None:
         """按角色读取有效策略（含 max_input_chars），供会话输入长度校验等场景使用。"""
         return await self._role_policy(role)
+
+    async def get_max_input_chars(self, role: str) -> int:
+        """角色输入长度上限：取 quota_policies.max_input_chars，缺失/非正时回退 2000。"""
+        policy = await self.get_role_policy(role)
+        if policy:
+            limit = policy.get("max_input_chars")
+            if isinstance(limit, int) and limit > 0:
+                return limit
+        return DEFAULT_MAX_INPUT_CHARS
 
     # ---------- 内部 ----------
 

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.deps import get_current_user, require_roles
+from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.schemas import Envelope
 from app.core.database import get_db
 from app.models import User
@@ -18,8 +18,7 @@ from app.modules.ai_gateway.service import AiModelConfigService
 admin_models_router = APIRouter(prefix="/api/v1/admin/ai-models", tags=["admin-ai-models"])
 
 
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+
 
 
 @admin_models_router.get("", response_model=Envelope[list[AiModelOut]])
@@ -47,7 +46,7 @@ async def create_ai_model(
 ) -> Envelope:
     service = AiModelConfigService(session)
     config = await service.create_config(
-        tenant_id=admin.tenant_id, actor=admin, payload=payload, ip_address=_client_ip(request)
+        tenant_id=admin.tenant_id, actor=admin, payload=payload, ip_address=get_client_ip(request)
     )
     await session.commit()
     return Envelope(
@@ -71,7 +70,7 @@ async def update_ai_model(
         config_id=model_id,
         actor=admin,
         payload=payload,
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
     )
     await session.commit()
     return Envelope(
@@ -93,7 +92,7 @@ async def delete_ai_model(
         tenant_id=admin.tenant_id,
         config_id=model_id,
         actor=admin,
-        ip_address=_client_ip(request),
+        ip_address=get_client_ip(request),
     )
     await session.commit()
     return Envelope(

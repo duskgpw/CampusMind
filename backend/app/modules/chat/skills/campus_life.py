@@ -17,6 +17,7 @@ from app.modules.chat.skills.base import (
     build_citations,
     finished_event,
 )
+from app.modules.chat.skills.configurable import resolve_duty_prompt
 
 _CAMPUS_LIFE_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
@@ -29,7 +30,7 @@ _CAMPUS_LIFE_PROMPT = f"""{SYSTEM_RULES_BLOCK}
 
 def _build_messages(ctx: SkillContext) -> list[dict]:
     chunks = ctx.retrieved_chunks or []
-    system_parts = [_CAMPUS_LIFE_PROMPT, "", wrap_untrusted_docs(chunks)]
+    system_parts = [resolve_duty_prompt(ctx, _CAMPUS_LIFE_PROMPT), "", wrap_untrusted_docs(chunks)]
     if not chunks:
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
     else:
@@ -48,6 +49,7 @@ class CampusLifeSkill(BaseAgentSkill):
     skill_id = "campus_life"
     display_name = "校园生活 Agent"
     supported_intents = ("CAMPUS_LIFE",)
+    default_system_prompt = _CAMPUS_LIFE_PROMPT
     knowledge_categories = ("life_service", "student_handbook", "service_guides")
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:

@@ -1,0 +1,26 @@
+# CampusMind V1.1 T10 全量回归（pytest）
+# 生成时间: 2026-12-11 22:45:44 +0800
+# 运行命令: docker exec -e TEST_DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind_test -e TEST_REDIS_URL=redis://redis:6379/15 campusmind-api python -m pytest -q --tb=short
+# 测试库: campusmind_test（运行前 dropdb/createdb，conftest 会话前 DROP SCHEMA public CASCADE 重建）
+# 基线: 137 passed（evidence/v1.1/pytest_baseline.txt）+ T10 新增 test_v11_* 6 模块
+===== pytest output =====
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+......................................                                   [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fitz/__init__.py:17
+  /usr/local/lib/python3.12/site-packages/fitz/__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+182 passed, 1 warning in 181.31s (0:03:01)
+
+===== summary =====
+exit_code=0
+
+===== 统计 =====
+基线用例: 137 passed（V1.0）
+T10 新增用例: 45 passed（test_v11_contracts.py / test_v11_agents.py / test_v11_personal_profile.py / test_v11_personal_knowledge.py / test_v11_personal_task.py / test_v11_notifications.py）
+全量结果: 182 passed, 0 failed, 0 error, 1 warning（fitz FutureWarning，既有依赖告警）
+退出码: 0
+耗时: 181.31s

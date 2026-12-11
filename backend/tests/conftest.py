@@ -114,17 +114,25 @@ def _ensure_test_database() -> None:
 def setup_database():
     _ensure_test_database()
 
-    async def _create_all() -> None:
+    async def _rebuild_schema() -> None:
+        """会话开始前整体重建 public schema（V1.1 新增列与旧库表结构不兼容）。
+
+        `create_all` 只建缺失表、不会 ALTER 既有表；若沿用上次运行留下的旧结构，
+        新列（如 `agent_run_logs.message_id`）会缺失。DROP SCHEMA CASCADE 会连带删除
+        扩展对象，因此重建 schema 后需重新安装 pgcrypto / vector 扩展。
+        """
         schema_engine = create_async_engine(TEST_DATABASE_URL)
         try:
             async with schema_engine.begin() as conn:
+                await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+                await conn.execute(text("CREATE SCHEMA public"))
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 await conn.run_sync(Base.metadata.create_all)
         finally:
             await schema_engine.dispose()
 
-    asyncio.run(_create_all())
+    asyncio.run(_rebuild_schema())
     yield
 
 

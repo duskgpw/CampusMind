@@ -1,0 +1,24 @@
+CampusMind V1.1 阶段 0 基线快照（pytest）
+=========================================
+
+基线提交：main@8360b6b（业务代码等同 4dab9b5）
+记录时间：2026-12-11（本会话实跑，非开发方转述数字）
+
+执行方式（容器内，非宿主机）：
+  docker exec -e TEST_DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind_test \
+              -e TEST_REDIS_URL=redis://redis:6379/15 \
+              campusmind-api python -m pytest -q
+
+实跑记录（两次）：
+  run#1  137 passed, 1 warning in 83.51s
+  run#2  137 passed, 1 warning in 77.59s   (--tb=no)
+  docker exit code: 0
+
+用例口径：
+  静态统计 11 个测试文件 / 128 个 def test_*（差额由 pytest parametrize 展开，故 137 passed）
+
+未完成项（不得表述为已验证）：
+  - 节点 ID 清单（--collect-only）未落盘：复跑时容器已停止（docker ps → 容器未运行）
+  - 32 题真实模型评测：未执行
+  - 前端 tsc + vite build：未执行
+  - 37 张表迁移往返：0003/0004 尚未实现，不可验证

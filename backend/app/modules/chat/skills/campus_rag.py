@@ -22,6 +22,7 @@ from app.modules.chat.skills.base import (
     build_citations,
     finished_event,
 )
+from app.modules.chat.skills.configurable import resolve_duty_prompt
 
 
 def _guide_context_text(ctx: SkillContext) -> str | None:
@@ -37,7 +38,11 @@ def _guide_context_text(ctx: SkillContext) -> str | None:
 
 def _build_campus_messages(ctx: SkillContext) -> list[dict]:
     chunks = ctx.retrieved_chunks or []
-    system_parts = [CAMPUS_RAG_SYSTEM_PROMPT, "", wrap_untrusted_docs(chunks)]
+    system_parts = [
+        resolve_duty_prompt(ctx, CAMPUS_RAG_SYSTEM_PROMPT),
+        "",
+        wrap_untrusted_docs(chunks),
+    ]
     if not chunks:
         # ARCHITECTURE.md §6.2 第 2 条：0 命中时系统强制注入无依据拒答指令
         system_parts += ["", NO_EVIDENCE_INSTRUCTION]
@@ -62,6 +67,7 @@ class CampusRagSkill(BaseAgentSkill):
     skill_id = "campus_rag"
     display_name = "校园知识问答"
     supported_intents = ("CAMPUS_RAG", "SERVICE_GUIDE")
+    default_system_prompt = CAMPUS_RAG_SYSTEM_PROMPT
 
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
         citations = build_citations(ctx.retrieved_chunks)
