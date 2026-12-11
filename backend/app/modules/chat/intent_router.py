@@ -46,6 +46,33 @@ GUIDE_HINTS = (
     "材料", "去哪", "在哪里办", "在哪办", "找谁", "需要什么", "怎么开", "如何开",
 )
 
+# 已授权的模拟业务（个人演示数据）词表：命中即确定性路由到 6 Agent 之一，不经 LLM，
+# 且判定顺序先于 PRIVATE_HINTS（V1.1 契约 C-INTENT-BOUNDARY@1）。
+SIM_PERSONAL_HINTS = (
+    "我的课表", "我的日程", "我的学习计划", "我的任务", "我的作业",
+    "我的报修", "我的通知", "模拟成绩", "模拟课表", "演示数据",
+    "教学任务", "班级通知",
+)
+
+# SIM 词 → (匹配词根, agent_key, intent_type)；有序匹配、先命中先得。
+# 词根比 SIM_PERSONAL_HINTS 略宽（学习计划/任务/作业），以便"我的日程和学习计划"
+# 这类组合问句归 personal_assistant，而单独的"我的日程"仍归 student_agent；
+# "教学任务"须排在"任务"之前。intent_type 仅取 GENERAL/ACADEMIC/SERVICE_GUIDE，白名单不扩充。
+SIM_AGENT_ROUTING = (
+    ("教学任务", "teacher_agent", "ACADEMIC"),
+    ("班级通知", "teacher_agent", "GENERAL"),
+    ("学习计划", "personal_assistant", "GENERAL"),
+    ("任务", "personal_assistant", "GENERAL"),
+    ("作业", "personal_assistant", "GENERAL"),
+    ("演示数据", "personal_assistant", "GENERAL"),
+    ("我的课表", "student_agent", "ACADEMIC"),
+    ("模拟课表", "student_agent", "ACADEMIC"),
+    ("我的日程", "student_agent", "GENERAL"),
+    ("模拟成绩", "student_agent", "ACADEMIC"),
+    ("我的报修", "student_agent", "SERVICE_GUIDE"),
+    ("我的通知", "teacher_agent", "GENERAL"),
+)
+
 # 个人实时数据（需对接校内私有业务库）特征 → OUT_OF_SCOPE_PRIVATE 确定性拦截
 PRIVATE_HINTS = (
     "我的成绩", "我的绩点", "我的课表", "我的档案", "我的学籍", "我的奖学金",
@@ -86,12 +113,14 @@ class IntentDecision:
     """意图路由结果：intent_type ∈ 白名单；rewritten_query 为补全指代后的检索词。
 
     agents / execution_mode 为阶段 6 可选扩展（Master 调度计划）；缺省由编排层按意图推导。
+    route_source 标记决策来源，确定性规则命中时为 "rule"，供 meta 帧透出（缺省不出现）。
     """
 
     intent_type: str
     rewritten_query: str
     agents: list[str] | None = None
     execution_mode: str | None = None
+    route_source: str | None = None
 
 
 # 多轮指代旁路（Q18）：history 非空且短问题含指代词时，跳过快速通道交 LLM 改写
@@ -109,9 +138,30 @@ def _should_bypass_quick_route(history: list, content: str) -> bool:
     return any(p in stripped for p in PRONOUN_HINTS)
 
 
+def sim_route(content: str) -> IntentDecision | None:
+    """已授权模拟业务的确定性路由：命中返回带 agents + route_source="rule" 的决策，未命中 None。
+
+    调用方必须在 PRIVATE 判定之前调用（"我的课表"等词同时出现在 PRIVATE_HINTS 中）。
+    """
+    haystack = content.strip().lower()
+    for hint, agent_key, intent_type in SIM_AGENT_ROUTING:
+        if hint in haystack:
+            return IntentDecision(
+                intent_type=intent_type,
+                rewritten_query=content,
+                agents=[agent_key],
+                execution_mode="SINGLE",
+                route_source="rule",
+            )
+    return None
+
+
 def quick_route(content: str) -> str | None:
     """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
     haystack = content.strip().lower()
+    sim = sim_route(content)
+    if sim is not None:
+        return sim.intent_type
     if any(k in haystack for k in PRIVATE_HINTS) or any(p.search(haystack) for p in _PRIVATE_PATTERNS):
         return "OUT_OF_SCOPE_PRIVATE"
     campus_hit = any(k in haystack for k in CAMPUS_KEYWORDS)
@@ -153,7 +203,13 @@ async def route_intent(
     content: str,
     guide_context=None,
 ) -> IntentDecision:
-    """结合最近 4 轮上下文路由意图：优先关键词快速通道，未命中走轻量 LLM 分类。"""
+    """结合最近 4 轮上下文路由意图：SIM 词 → 关键词快速通道 → 轻量 LLM 分类。
+
+    SIM 判定先于 PRIVATE，且不受多轮指代旁路影响（业务授权不依赖上下文消解）。
+    """
+    sim = sim_route(content)
+    if sim is not None:
+        return sim
     quick = None if _should_bypass_quick_route(history, content) else quick_route(content)
     if quick is not None:
         agents, mode = derive_plan(quick, content)
