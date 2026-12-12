@@ -46,6 +46,13 @@ _GENERIC_DUTY = "你是云南财经大学智能校园助手，必须依据官方
 # 工具轮后允许再生成一次最终回答；工具调用次数本身由 ToolRuntime 截断（3 次）
 _MAX_TOOL_ROUNDS = 2
 
+# F1：业务执行 Agent 的写入动作强制规则（仅在该 skill 注入，避免影响公共问答）。
+_WRITE_TOOL_RULE = (
+    "【写入动作强制规则】若用户表达了明确的写入/办理动作（提交报修、发布班级通知、新建任务、"
+    "制定并写入学习计划、申请奖学金、发送作业提醒），你必须调用对应的写工具生成待确认草案；"
+    "禁止只给文字答复，禁止声称已执行。"
+)
+
 # pending_write.action_type → personal_tasks.task_category（必须为 TASK_CATEGORIES 之一）
 _DRAFT_CATEGORY_BY_ACTION: dict[str, str] = {
     "create_study_plan": "STUDY_PLAN",
@@ -178,6 +185,8 @@ class ConfigurableToolSkill(BaseAgentSkill):
     def build_messages(self, ctx: SkillContext) -> list[dict]:
         chunks = ctx.retrieved_chunks or []
         system_parts = [self.system_prompt(), "", wrap_untrusted_docs(chunks)]
+        if self.skill_id == "business_execution":
+            system_parts.insert(1, _WRITE_TOOL_RULE)
         if not chunks and not (self._include_guide_context and ctx.guide_context is not None):
             system_parts += ["", NO_EVIDENCE_INSTRUCTION]
         elif chunks:
@@ -213,12 +222,14 @@ class ConfigurableToolSkill(BaseAgentSkill):
         for round_index in range(_MAX_TOOL_ROUNDS):
             buffered: list[str] = []
             result = None
+            write_first_round = self.skill_id == "business_execution" and round_index == 0
+            tool_choice = ("required" if write_first_round else "auto") if tools else None
             async for chunk in ctx.gateway.chat_completion_stream(
                 messages=messages,
                 model_type=self.model_type,
                 usage_type="CHAT",
                 tools=tools if tools else None,
-                tool_choice="auto" if tools else None,
+                tool_choice=tool_choice,
             ):
                 if chunk.delta:
                     buffered.append(str(chunk.delta))

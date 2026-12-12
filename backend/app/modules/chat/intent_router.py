@@ -73,6 +73,32 @@ SIM_AGENT_ROUTING = (
     ("我的通知", "teacher_agent", "GENERAL"),
 )
 
+# 明确「写入/办理动作」短语（F1）：命中且不含指南类问法 → 确定性路由 business_execution，
+# 以便 LLM 调写工具产出草案 + confirmation_required。仅匹配动作动词短语，避免影响公共指南问答。
+WRITE_ACTION_HINTS = (
+    "制定学习计划", "帮我制定", "生成学习计划", "安排学习计划", "新建学习计划",
+    "提交宿舍报修", "提交报修", "帮我报修", "申请报修", "创建报修",
+    "新建任务", "创建任务", "新建个人任务", "新建教学任务", "创建教学任务",
+    "发布班级通知", "发布通知", "给班级发通知", "发布作业提醒", "发送作业提醒", "提醒未交",
+    "申请奖学金", "提交奖学金申请", "提交申请",
+)
+
+# 动作动词 × 业务对象组合（覆盖"提交宿舍空调报修"这类中间夹修饰词的表述）
+WRITE_ACTION_VERBS = (
+    "提交", "申请", "发布", "新建", "创建", "制定", "安排", "发送",
+    "帮我提交", "帮我申请", "帮我发布", "帮我新建", "帮我创建", "帮我制定", "帮我安排",
+)
+WRITE_ACTION_OBJECTS = (
+    "报修", "通知", "教学任务", "个人任务", "学习计划", "作业提醒", "未交作业",
+)
+
+# 指南/条件/流程类问法：命中任一则**不**走写动作路由，保持既有 SERVICE_GUIDE/LLM 分类。
+WRITE_ACTION_EXCLUDE = (
+    "如何", "怎么", "流程", "条件", "材料", "步骤", "手续", "办理", "要求",
+    "标准", "在哪", "在哪里", "找谁", "需要什么", "申请条件", "办理时间",
+    "想申请", "想参加", "需要达到", "什么水平", "大概", "哪些", "是否", "多少",
+)
+
 # 个人实时数据（需对接校内私有业务库）特征 → OUT_OF_SCOPE_PRIVATE 确定性拦截
 PRIVATE_HINTS = (
     "我的成绩", "我的绩点", "我的课表", "我的档案", "我的学籍", "我的奖学金",
@@ -138,6 +164,29 @@ def _should_bypass_quick_route(history: list, content: str) -> bool:
     return any(p in stripped for p in PRONOUN_HINTS)
 
 
+def write_action_route(content: str) -> IntentDecision | None:
+    """明确写入/办理动作 → business_execution（F1）。
+
+    仅当命中动作短语且不含指南/条件/流程类问法时生效；不扩充 intent_type（仍为 GENERAL）。
+    """
+    haystack = content.strip().lower()
+    if any(x in haystack for x in WRITE_ACTION_EXCLUDE):
+        return None
+    exact = any(h in haystack for h in WRITE_ACTION_HINTS)
+    combo = any(v in haystack for v in WRITE_ACTION_VERBS) and any(
+        o in haystack for o in WRITE_ACTION_OBJECTS
+    )
+    if exact or combo:
+        return IntentDecision(
+            intent_type="GENERAL",
+            rewritten_query=content,
+            agents=["business_execution"],
+            execution_mode="SINGLE",
+            route_source="rule",
+        )
+    return None
+
+
 def sim_route(content: str) -> IntentDecision | None:
     """已授权模拟业务的确定性路由：命中返回带 agents + route_source="rule" 的决策，未命中 None。
 
@@ -159,6 +208,9 @@ def sim_route(content: str) -> IntentDecision | None:
 def quick_route(content: str) -> str | None:
     """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
     haystack = content.strip().lower()
+    write_action = write_action_route(content)
+    if write_action is not None:
+        return write_action.intent_type
     sim = sim_route(content)
     if sim is not None:
         return sim.intent_type
@@ -210,6 +262,9 @@ async def route_intent(
     sim = sim_route(content)
     if sim is not None:
         return sim
+    write_action = write_action_route(content)
+    if write_action is not None:
+        return write_action
     quick = None if _should_bypass_quick_route(history, content) else quick_route(content)
     if quick is not None:
         agents, mode = derive_plan(quick, content)

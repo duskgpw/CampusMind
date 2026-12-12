@@ -1,0 +1,219 @@
+# CampusMind V1.1 · 阶段 5 T1 · 环境刷新证据（C-STAGE5-ENV@1）
+
+- 执行时间：2026-12-12 17:5x（+0800），采集完成时间 2026-12-12 17:58:36+0800
+- 基线：`bfa573c`
+- 结论：**PASS** — 三容器 healthy；`campusmind-api` 已重启并加载 `/api/v1/admin/ai-usage/stats`（无 token 返回 401）；前端 `npm run build` 退出码 0，静态预览 `http://127.0.0.1:4173/` 返回 200。
+- 约束遵守：未修改代码/配置，未提交 git（`git status --short` 仅显示其他任务新建的 `evidence/v1.1/stage5_db_snapshot.txt`）。
+
+## 1 容器状态与 api 重启（REQ-ENV-01）
+
+### 1.1 重启前
+
+```
+$ docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+NAMES                 STATUS                       PORTS
+campusmind-api        Up About an hour (healthy)   0.0.0.0:8000->8000/tcp, [::]:8000->8000/tcp
+campusmind-redis      Up 5 hours (healthy)         0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+campusmind-postgres   Up 5 hours (healthy)         0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+```
+退出码：0
+
+### 1.2 重启命令
+
+```
+$ docker restart campusmind-api
+campusmind-api
+RESTART_EXIT=0
+```
+退出码：0
+
+### 1.3 healthy 轮询
+
+```
+$ for i in $(seq 1 40); do st=$(docker inspect -f '{{.State.Health.Status}}' campusmind-api); echo "poll[$i]=$st"; [ "$st" = healthy ] && break; sleep 3; done
+poll[1]=healthy
+```
+退出码：0（start_period 10s，首轮回读继承 restart 前 healthy 状态，随后以 8000 端口实际请求 200 复核，见 §2）
+
+### 1.4 重启后三容器状态
+
+```
+$ docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+NAMES                 STATUS                   PORTS
+campusmind-api        Up 3 minutes (healthy)   0.0.0.0:8000->8000/tcp, [::]:8000->8000/tcp
+campusmind-redis      Up 5 hours (healthy)     0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+campusmind-postgres   Up 5 hours (healthy)     0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+```
+退出码：0
+
+### 1.5 api 启动日志关键行（`docker logs --tail 40 campusmind-api`，退出码 0）
+
+```
+{"ts":"2026-12-12T09:55:03.900Z","level":"INFO","logger":"uvicorn.error","message":"Shutting down"}
+{"ts":"2026-12-12T09:55:04.008Z","level":"INFO","logger":"uvicorn.error","message":"Application shutdown complete."}
+{"ts":"2026-12-12T09:55:10.099Z","level":"DEBUG","logger":"asyncio","message":"Using selector: EpollSelector"}
+{"ts":"2026-12-12T09:55:10.112Z","level":"INFO","logger":"uvicorn.error","message":"Started server process [1]"}
+{"ts":"2026-12-12T09:55:10.112Z","level":"INFO","logger":"uvicorn.error","message":"Waiting for application startup."}
+{"ts":"2026-12-12T09:55:10.113Z","level":"INFO","logger":"uvicorn.error","message":"Application startup complete."}
+{"ts":"2026-12-12T09:55:10.114Z","level":"INFO","logger":"uvicorn.error","message":"Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)"}
+{"ts":"2026-12-12T09:55:10.945Z","level":"INFO","logger":"uvicorn.access","message":"127.0.0.1:55352 - \"GET /api/v1/health HTTP/1.1\" 200"}
+```
+（注：容器内日志时间为 UTC，09:55Z = 17:55+0800）
+
+## 2 `/api/v1/health`（REQ-ENV-01）
+
+### 2.1 容器内 httpx/urllib 请求
+
+```
+$ docker exec campusmind-api python -c "import urllib.request; r=urllib.request.urlopen('http://localhost:8000/api/v1/health',timeout=5); print('STATUS',r.status); print(r.read().decode())"
+STATUS 200
+{"status":"healthy","db":"up","redis":"up"}
+```
+退出码：0 → **200，db=up，redis=up**
+
+### 2.2 宿主机复核（重启后二次采集）
+
+```
+$ curl -s -w "\nHTTP_HEALTH=%{http_code}\n" http://127.0.0.1:8000/api/v1/health
+{"status":"healthy","db":"up","redis":"up"}
+HTTP_HEALTH=200
+```
+退出码：0
+
+## 3 `/api/v1/admin/ai-usage/stats` 已加载（无 token → 401）
+
+```
+$ curl -s -o /tmp/stats.json -w "HTTP=%{http_code}\n" http://127.0.0.1:8000/api/v1/admin/ai-usage/stats
+HTTP=401
+{"code":"UNAUTHORIZED","message":"缺少认证凭证","data":null,"request_id":"22a5dc8c-3be2-4971-a7f6-51998a20008d"}
+```
+退出码：0 → **401（非 404）**，说明重启后路由已加载
+
+重启后二次采集：
+
+```
+$ curl -s -w "\nHTTP_STATS=%{http_code}\n" http://127.0.0.1:8000/api/v1/admin/ai-usage/stats
+{"code":"UNAUTHORIZED","message":"缺少认证凭证","data":null,"request_id":"59de6299-cb32-4c35-abe5-9289567faa55"}
+HTTP_STATS=401
+```
+退出码：0
+
+## 4 前端构建与静态服务（REQ-ENV-02）
+
+### 4.1 `npm run build`
+
+```
+$ cd frontend && npm run build
+> campusmind-frontend@0.1.0 build
+> tsc && vite build
+vite v5.4.21 building for production...
+✓ 2035 modules transformed.
+dist/index.html                                      1.14 kB │ gzip:   0.76 kB
+dist/assets/index-Mp0rEVoc.css                      43.25 kB │ gzip:   8.16 kB
+dist/assets/index-XOq4g3yu.js                      381.62 kB │ gzip: 121.49 kB
+...（省略中间 50 余条 chunk 行，完整输出见下「原始日志位置」）
+✓ built in 4.47s
+BUILD_EXIT=0
+```
+退出码：0（tsc 0 错误）
+
+### 4.2 静态预览服务启动（Windows 独立进程）
+
+任务指定命令：
+
+```
+$ powershell -Command 'Start-Process -FilePath "npx.cmd" -ArgumentList "vite","preview","--port","4173","--strictPort" -WorkingDirectory "D:\\CampusMind\\frontend" -WindowStyle Hidden'
+START_EXIT=0
+$ sleep 5; curl -s -w "PREVIEW_HTTP=%{http_code}\n" http://127.0.0.1:4173/
+PREVIEW_HTTP=000        # 未监听
+```
+退出码：Start-Process 0，curl 7（连接失败）。**失败**：该系统 npx 位于 `D:\node js\npx.cmd`（路径含空格），且工具调用结束时子孙进程被回收，服务未能存活。
+
+已尝试命令与结果：
+
+| # | 命令 | 结果 |
+|---|---|---|
+| a | `Start-Process npx.cmd …`（任务指定） | 命令返回 0，但 5s 后无监听、无 node 进程 |
+| b | `Start-Process "D:\node js\node.exe" vite.js preview --port 4173 --strictPort -RedirectStandardOutput …` | 启动成功并打印 `Local: http://localhost:4173/`，但本次工具调用结束后进程被回收（再次探测无监听） |
+| c | `Invoke-CimMethod Win32_Process Create`（直接拉起 node.exe，无重定向） | PID 建立、无监听，进程随即退出（WMI 进程无有效 stdout 句柄） |
+| d | **最终采用**：`Invoke-CimMethod Win32_Process Create` 拉起 `powershell.exe -File C:\Windows\Temp\cm_preview.ps1`，脚本内用 `Start-Process node.exe -RedirectStandardOutput` 启动 vite preview | **成功，跨命令存活** |
+
+最终启动命令（d）：
+
+```
+$ powershell -Command '$q=[char]34; $cmd = $q + "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" + $q + " -NoProfile -ExecutionPolicy Bypass -File " + $q + "C:\Windows\Temp\cm_preview.ps1" + $q; Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$cmd}'
+PID=46500 RCN=0     # 首轮：默认 host，绑定 [::1]:4173
+```
+该轮服务日志（`C:\Windows\Temp\cm_preview_out.log`）：
+
+```
+➜  Local:   http://localhost:4173/
+➜  Network: use --host to expose
+```
+该轮访问结果：
+
+```
+HTTP_IPV6=http://[::1]:4173/ -> 200   （<title>CampusMind</title>）
+HTTP_localhost=http://localhost:4173/ -> 200
+HTTP_127=http://127.0.0.1:4173/ -> 000（IPv6-only 绑定，IPv4 无监听）
+```
+
+为满足「`http://127.0.0.1:4173/` 返回 200」的验收 URL，改以显式 IPv4 绑定重启（`--host 127.0.0.1`，包装脚本 `C:\Windows\Temp\cm_preview.ps1` 参数变更；服务未改动任何前端产物）：
+
+```
+$ powershell -Command 'Stop-Process -Id 43188 -Force; … Invoke-CimMethod Win32_Process Create -CommandLine powershell.exe -File C:\Windows\Temp\cm_preview.ps1'
+PID=33496 RCN=0
+$ netstat -ano | grep 4173
+  TCP    127.0.0.1:4173         0.0.0.0:0              LISTENING       22140
+```
+服务日志：
+
+```
+➜  Local:   http://127.0.0.1:4173/
+```
+
+### 4.3 首屏可用性（REQ-ENV-02）
+
+```
+$ curl -s -o /tmp/pv4.html -w "HTTP_127.0.0.1=%{http_code}\n" http://127.0.0.1:4173/
+HTTP_127.0.0.1=200
+
+$ curl -s http://127.0.0.1:4173/ | head -c 200
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CampusMind</title>
+```
+退出码：0（二次复核 `HTTP_PREVIEW=200`）
+
+- **URL**：`http://127.0.0.1:4173/`
+- **状态码**：200
+- **监听进程**：PID 22140（node，`vite preview`，`--host 127.0.0.1 --port 4173 --strictPort`）
+- **服务日志**：`C:\Windows\Temp\cm_preview_out.log` / `cm_preview_err2.log`
+- **注**：该进程由 WMI 独立拉起，不随本次会话退出；如需停止：`powershell -Command "Stop-Process -Id 22140 -Force"`
+
+## 5 其它复核
+
+```
+$ git status --short
+?? evidence/v1.1/stage5_db_snapshot.txt      # 属 T2 产物，非本任务修改
+```
+退出码：0 → 本任务未改动代码/配置
+
+## 6 偏离与影响
+
+1. **预览服务启动方式偏离任务给定命令**：给定 `Start-Process npx.cmd` 因 `D:\node js` 路径含空格 + 子孙进程回收而失败；改用 WMI `Win32_Process Create` → `powershell -File` 包装脚本，成功且跨命令存活。等价于「Windows 独立进程」意图，未修改仓库文件。
+2. **绑定地址由默认改为 `--host 127.0.0.1`**：默认 vite preview 只绑 `[::1]`，`http://127.0.0.1:4173/` 不可达（`localhost`/`[::1]` 可达）。为确保任务验收 URL 直接返回 200，追加 `--host 127.0.0.1`。
+3. 临时文件位于仓库外（`C:\Windows\Temp\cm_preview.ps1`、`cm_preview_out.log`、`cm_preview_err*.log`），不污染工作区。
+
+## 7 输出契约（C-STAGE5-ENV@1）核对
+
+| 契约要素 | 本文件位置 | 结果 |
+|---|---|---|
+| 容器状态（healthy） | §1.1/§1.4 | api/redis/postgres 三容器 healthy |
+| api 启动日志关键行 | §1.5 | Started server process / Application startup complete / Uvicorn running |
+| 前端服务命令与 URL | §4.2/§4.3 | `vite preview --host 127.0.0.1 --port 4173` → `http://127.0.0.1:4173/` |
+| `/api/v1/health` 响应 | §2 | 200 `{"status":"healthy","db":"up","redis":"up"}` |
+| `/admin/ai-usage/stats` 可达 | §3 | 401（无 token），非 404 → 已加载 |

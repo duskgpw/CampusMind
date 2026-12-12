@@ -1,0 +1,166 @@
+阶段5 T2 运行库与演示数据基线（C-STAGE5-DB@1）
+==================================================
+
+记录时间：2026-12-12 17:56（本地时区）
+执行主机：Windows 11 / git-bash，通过 docker exec 进入运行容器
+运行库：campusmind（PostgreSQL 16.16，容器 campusmind-postgres）
+连接串：postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind
+应用容器：campusmind-api（healthy，镜像内 WORKDIR=/app，./backend 挂载为 /app）
+约束遵守：未修改任何代码、未执行 downgrade、未提交 git。
+
+0. 结论速览
+--------------
+| 检查项 | 期望 | 实际 | 结论 |
+|---|---|---|---|
+| alembic 版本 | 0005 (head) | 0005 (head) | PASS |
+| public 业务表数（不含 alembic_version） | 37 | 37（public BASE TABLE 共 38，含 alembic_version） | PASS |
+| agent_execution_records.action_type 列宽 | 64 | character varying(64) | PASS |
+| users 中演示邮箱账号 | 8 | 8（student1~5、teacher1~3 @ynufe.edu.cn） | PASS |
+| sim_classes 演示行 | 2 | 2 | PASS |
+| sim_courses 演示行 | 6 | 6 | PASS |
+| agent_registry 中 V1.1 演示 Agent | 6 | 6（表内合计 11 = V1 遗留 5 + 演示 6，见 §6 偏离） | PASS（口径见 §6） |
+| personal_profiles 演示档案 | 8 | 8（且全部归属演示邮箱用户） | PASS |
+| business_assignments | 2 | 2（is_mock_data=true 2） | PASS |
+| business_notification_recipients | 记录基线 | 0（seed 不产通知；通知由业务动作/前端 T-12 生成） | 已记录 |
+| seed-v11-demo --force 前后行数 | 一致（幂等） | diff 无差异，连续两次 --force 亦无差异 | PASS |
+
+1. 命令 1：alembic current
+-------------------------
+$ docker exec campusmind-api sh -lc "cd /app && alembic current"
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0005 (head)
+exit_code=0
+
+（注：首次未切到 /app 直接执行时缺少 alembic.ini，命令提前退出 exit=137、无输出；切到 /app 后正常，退出码 0。baseline 以 /app 下结果为准。）
+
+seed --force 执行后复验同一命令：
+$ docker exec campusmind-api sh -lc "cd /app && alembic current"
+0005 (head)
+exit_code=0
+
+2. 命令 2：只读结构/行数探针
+----------------------------
+探针脚本为临时文件 backend/scripts/stage5_db_probe.py（仅 asyncpg 只读 SELECT/count，写入容器 /app/scripts 因 ./backend 挂载；验证结束后已删除）。
+$ docker exec campusmind-api sh -lc "cd /app && python scripts/stage5_db_probe.py"
+exit_code=0
+
+原始输出（seed 前基线，JSON）：
+{
+  "alembic_version": "0005",
+  "public_base_tables_total": 38,
+  "business_tables": 37,
+  "missing_model_tables": [],
+  "action_type_width": 64,
+  "table_counts": {
+    "agent_execution_records": 0,
+    "agent_registry": 11,
+    "agent_run_logs": 342,
+    "ai_model_configs": 3,
+    "ai_usage_logs": 1259,
+    "alembic_version": 1,
+    "audit_logs": 126,
+    "business_applications": 0,
+    "business_assignment_submissions": 5,
+    "business_assignments": 2,
+    "business_notification_recipients": 0,
+    "business_notifications": 0,
+    "business_repair_orders": 0,
+    "conversations": 336,
+    "faqs": 0,
+    "knowledge_categories": 7,
+    "knowledge_chunks": 713,
+    "knowledge_documents": 36,
+    "messages": 703,
+    "notices": 0,
+    "personal_documents": 0,
+    "personal_knowledge_chunks": 0,
+    "personal_memories": 0,
+    "personal_preferences": 0,
+    "personal_profiles": 8,
+    "personal_schedules": 9,
+    "personal_tasks": 0,
+    "quota_policies": 2,
+    "role_applications": 0,
+    "service_guides": 4,
+    "service_requests": 0,
+    "sim_classes": 2,
+    "sim_course_enrollments": 20,
+    "sim_courses": 6,
+    "sim_exams": 3,
+    "sim_grades": 20,
+    "tenants": 1,
+    "users": 11
+  },
+  "demo": {
+    "users_by_email": 8,
+    "users_detail": [
+      {"email": "student1@ynufe.edu.cn", "role": "STUDENT", "status": "ACTIVE"},
+      {"email": "student2@ynufe.edu.cn", "role": "STUDENT", "status": "ACTIVE"},
+      {"email": "student3@ynufe.edu.cn", "role": "STUDENT", "status": "ACTIVE"},
+      {"email": "student4@ynufe.edu.cn", "role": "STUDENT", "status": "ACTIVE"},
+      {"email": "student5@ynufe.edu.cn", "role": "STUDENT", "status": "ACTIVE"},
+      {"email": "teacher1@ynufe.edu.cn", "role": "TEACHER", "status": "ACTIVE"},
+      {"email": "teacher2@ynufe.edu.cn", "role": "TEACHER", "status": "ACTIVE"},
+      {"email": "teacher3@ynufe.edu.cn", "role": "TEACHER", "status": "ACTIVE"}
+    ],
+    "personal_profiles_mock": 8,
+    "personal_profiles_demo_users": 8,
+    "sim_classes_mock": 2,
+    "sim_courses_mock": 6,
+    "agent_registry_total": 11,
+    "business_assignments_total": 2,
+    "business_assignments_mock": 2,
+    "business_notification_recipients_total": 0,
+    "business_notifications_mock": 0
+  }
+}
+
+3. 列宽原始查询（docker exec campusmind-postgres psql）
+------------------------------------------------------
+$ docker exec campusmind-postgres psql -U campusmind -d campusmind -Atc "select column_name, data_type, character_maximum_length from information_schema.columns where table_schema='public' and table_name='agent_execution_records' and column_name='action_type'"
+action_type|character varying|64
+exit_code=0
+
+4. 命令 3：seed-v11-demo --force（运行库）
+-----------------------------------------
+$ docker exec campusmind-api sh -lc "cd /app && python -m app.cli seed-v11-demo --force"
+[seed-v11-demo] 租户 ynufe force=True 完成：users=8，students=5，teachers=3，profiles=8，classes=2，courses=6，enrollments=20，grades=20，exams=3，assignments=2，submissions=5，schedules=9，agents=6
+exit_code=0
+
+counts 与基线行数对照：users 账号 8、档案 8、班级 2、课程 6、选课 20、成绩 20、考试 3、作业 2、提交 5、日程 9、V1.1 Agent 6，全部与 seed 前基线一致。
+
+5. 前后对比（幂等验证）
+----------------------
+$ docker exec campusmind-api sh -lc "cd /app && python scripts/stage5_db_probe.py"   # seed 后
+exit_code=0
+$ diff /tmp/probe_before.json /tmp/probe_after.json
+无输出 → NO_DIFF（38 张 public 表行数、alembic 版本、列宽、演示域计数完全一致）
+
+二次强制执行（幂等加固）：
+$ docker exec campusmind-api sh -lc "cd /app && python -m app.cli seed-v11-demo --force"
+[seed-v11-demo] 租户 ynufe force=True 完成：users=8，students=5，teachers=3，profiles=8，classes=2，courses=6，enrollments=20，grades=20，exams=3，assignments=2，submissions=5，schedules=9，agents=6
+exit_code=0
+$ docker exec campusmind-api sh -lc "cd /app && python scripts/stage5_db_probe.py"   # 二次 seed 后
+exit_code=0
+$ diff /tmp/probe_after.json /tmp/probe_after2.json
+无输出 → NO_DIFF_2
+
+结论：`seed-v11-demo --force` 在运行库上幂等，前后关键表行数与结构完全一致。
+
+6. 偏离与口径说明
+-----------------
+1) agent_registry：任务期望 “agent_registry=6”，实测表内合计 11 行。原因是 V1.0 遗留 Agent（master、campus_qa、academic、campus_life、service）5 行仍保留且 enabled=true，V1.1 种子新增 6 行（personal_assistant、student_agent、teacher_agent、knowledge_agent、task_planning、business_execution）。seed 返回的 agents=6 与 V1.1 演示 Agent 数一致，故判定 PASS；遗留 5 行按“不动非演示数据”原则未删除。
+2) business_notification_recipients / business_notifications：基线均为 0。seed 只写账号、模拟教务（班级/课程/选课/成绩/考试/作业/日程）与 Agent 注册表，不写业务通知；通知行由业务动作（P1 报修/奖学金/作业提醒、T-12 发布）产生。T4 浏览器阶段如需通知页面数据，应通过应用内发布流程生成，不依赖 seed。
+3) personal_tasks、personal_memories、personal_documents、personal_knowledge_chunks、business_repair_orders、business_applications、service_requests、notices、faqs 基线为 0，属正常（尚无对应业务动作）。
+4) alembic current 首次在未切目录下执行返回 exit=137 且无输出（缺 alembic.ini 的容器内路径问题），随后在 /app 下执行成功；不影响库结构结论。
+
+7. 真实数据保护与复位说明
+------------------------
+- seed --force 的清理范围（见 seed_data._purge_demo / _has_external_references）：仅删除 (a) 固定演示邮箱（student1~5、teacher1~3 @ynufe.edu.cn）且个人档案为空或为 is_mock_data 的用户；(b) 租户内 is_mock_data=true 的模拟教务/业务行；(c) 演示用户所属日程/任务。
+- 非演示用户（2181738503@qq.com、admin@ynufe.edu.cn、demo@ynufe.edu.cn）在两次 seed 前后均保留，users 总数保持 11（8 演示 + 3 其他），未删除真实用户/非演示数据。
+- 已有外部引用的演示用户（被非 mock 业务数据引用）会被跳过删除，不会级联破坏真实数据。
+- 复位操作（幂等，可重复执行，无需回滚迁移）：
+  docker exec campusmind-api sh -lc "cd /app && python -m app.cli seed-v11-demo --force"
+- 未执行 `alembic downgrade`；库版本维持 0005 (head)。若需回退结构，须走单独评审，不在本任务范围。
+- 临时探针脚本 backend/scripts/stage5_db_probe.py 已删除，未纳入 git；本文件是唯一落盘产物（evidence/v1.1/stage5_db_snapshot.txt）。
