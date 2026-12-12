@@ -85,11 +85,11 @@ WRITE_ACTION_HINTS = (
 
 # 动作动词 × 业务对象组合（覆盖"提交宿舍空调报修"这类中间夹修饰词的表述）
 WRITE_ACTION_VERBS = (
-    "提交", "申请", "发布", "新建", "创建", "制定", "安排", "发送",
-    "帮我提交", "帮我申请", "帮我发布", "帮我新建", "帮我创建", "帮我制定", "帮我安排",
+    "提交", "申请", "发布", "新建", "创建", "制定", "安排", "发送", "写入",
+    "帮我提交", "帮我申请", "帮我发布", "帮我新建", "帮我创建", "帮我制定", "帮我安排", "发一条", "帮我发",
 )
 WRITE_ACTION_OBJECTS = (
-    "报修", "通知", "教学任务", "个人任务", "学习计划", "作业提醒", "未交作业",
+    "报修", "通知", "教学任务", "个人任务", "学习计划", "作业提醒", "未交作业", "个人待办",
 )
 
 # 指南/条件/流程类问法：命中任一则**不**走写动作路由，保持既有 SERVICE_GUIDE/LLM 分类。
@@ -179,6 +179,18 @@ def scene_route(content: str) -> IntentDecision | None:
             route_source="rule",
         )
 
+    if any(
+        k in haystack
+        for k in ("个人知识库", "我的知识库", "我的文档", "个人文档", "我上传的", "自述草稿")
+    ):
+        return IntentDecision(
+            intent_type="HYBRID",
+            rewritten_query=content,
+            agents=["knowledge_agent"],
+            execution_mode="SINGLE",
+            route_source="rule",
+        )
+
     if any(k in haystack for k in ("偏好", "记忆", "还记得我")):
         return IntentDecision(
             intent_type="GENERAL",
@@ -202,7 +214,19 @@ def scene_route(content: str) -> IntentDecision | None:
     planning_action = any(k in haystack for k in ("制定", "安排", "帮我", "给我"))
     schedule_ref = any(k in haystack for k in ("课表", "避开", "课程"))
     plan_word = any(k in haystack for k in ("复习计划", "学习计划", "周计划"))
+    write_plan = any(
+        k in haystack
+        for k in ("写入日程", "写入学习", "加入日程", "添加到日程", "保存到日程", "写进日程", "创建日程")
+    )
     if planning_action and schedule_ref and plan_word:
+        if write_plan:
+            return IntentDecision(
+                intent_type="ACADEMIC",
+                rewritten_query=content,
+                agents=["student_agent", "task_planning", "business_execution"],
+                execution_mode="SEQUENTIAL",
+                route_source="rule",
+            )
         return IntentDecision(
             intent_type="ACADEMIC",
             rewritten_query=content,
@@ -322,12 +346,12 @@ async def route_intent(
     scene = scene_route(content)
     if scene is not None:
         return scene
-    sim = sim_route(content)
-    if sim is not None:
-        return sim
     write_action = write_action_route(content)
     if write_action is not None:
         return write_action
+    sim = sim_route(content)
+    if sim is not None:
+        return sim
     quick = None if _should_bypass_quick_route(history, content) else quick_route(content)
     if quick is not None:
         agents, mode = derive_plan(quick, content)

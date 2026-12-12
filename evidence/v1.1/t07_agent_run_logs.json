@@ -2,7 +2,7 @@
   {
     "scene": "S1",
     "question": "学校图书馆周几闭馆？",
-    "conversation_id": "e24b2fdd-d990-419d-a0cf-853edc221f81",
+    "conversation_id": "caffb2bf-7a00-4012-b1dd-232580f5619d",
     "expected_route_in": [
       "CAMPUS_RAG"
     ],
@@ -14,7 +14,7 @@
       "agents_involved": [
         "knowledge_agent"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,
@@ -23,7 +23,7 @@
   {
     "scene": "S2",
     "question": "帮我制定未来 7 天复习计划，并避开我的课表",
-    "conversation_id": "60dfa808-e66c-447c-95d2-302c9efd91e6",
+    "conversation_id": "51b62229-6280-4adb-888e-5b4501546185",
     "expected_route_in": [
       "ACADEMIC",
       "HYBRID"
@@ -38,7 +38,7 @@
         "student_agent",
         "task_planning"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,
@@ -47,7 +47,7 @@
   {
     "scene": "S3",
     "question": "我宿舍水管漏水了，帮我报修",
-    "conversation_id": "2ca552c5-e2c3-4003-8ccb-3a76403910a2",
+    "conversation_id": "ee6a1e44-dc3a-4fc8-8f82-be925995cad6",
     "expected_route_in": [
       "CAMPUS_LIFE"
     ],
@@ -61,7 +61,7 @@
         "student_agent",
         "business_execution"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,
@@ -70,7 +70,7 @@
   {
     "scene": "S4",
     "question": "帮我查微观经济学第 3 次作业还有哪些学生没交",
-    "conversation_id": "fda803d8-48a6-45a0-b378-67b62012b226",
+    "conversation_id": "14b65ee2-b07c-4985-bf88-19417a2e081e",
     "expected_route_in": [
       "ACADEMIC",
       "GENERAL"
@@ -83,7 +83,7 @@
       "agents_involved": [
         "teacher_agent"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,
@@ -92,7 +92,7 @@
   {
     "scene": "S5",
     "question": "结合我上传的奖学金自述草稿，看我缺哪些材料",
-    "conversation_id": "23bca7bb-9479-491f-ac2d-8b4c205b064f",
+    "conversation_id": "1b4db58e-259f-43cf-9549-7e4e6c45061c",
     "expected_route_in": [
       "HYBRID",
       "GENERAL"
@@ -107,7 +107,7 @@
         "knowledge_agent",
         "personal_assistant"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,
@@ -116,7 +116,7 @@
   {
     "scene": "S6",
     "question": "你好，还记得我每天复习 2 小时的偏好吗？",
-    "conversation_id": "43badb10-0420-4617-b511-54db4e8d0787",
+    "conversation_id": "da4bdb8b-02fe-49d2-bd1a-cb98785c061d",
     "expected_route_in": [
       "GENERAL"
     ],
@@ -128,7 +128,7 @@
       "agents_involved": [
         "personal_assistant"
       ],
-      "status": "FAILED"
+      "status": "SUCCESS"
     },
     "route_ok": true,
     "agents_ok": true,

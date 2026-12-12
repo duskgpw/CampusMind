@@ -1,0 +1,106 @@
+{
+  "student1_list": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "操作成功",
+      "data": {
+        "items": [
+          {
+            "id": "67d52019-799a-4b00-8a45-37babbca9158",
+            "notice_type": "CLASS_NOTICE",
+            "title": "关于《数据结构》本周三晚停课的通知",
+            "content": "计算机科学与技术2024级1班同学：本周三晚（12月16日 19:00-21:00）《数据结构》因教师出差停课一次，补课时间另行通知。",
+            "sender_id": "2a9364ca-7d69-4afb-bbab-a2a5784e6649",
+            "sender_name": "张明远",
+            "published_at": "2026-12-12T14:18:55.326427Z",
+            "created_at": "2026-12-12T14:18:55.312482Z",
+            "read_at": "2026-12-12T14:21:28.939743Z"
+          }
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 20
+      },
+      "request_id": "23755bb6-2cda-4060-885f-bca7a3dbf37b"
+    }
+  },
+  "student1_detail": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "操作成功",
+      "data": {
+        "id": "67d52019-799a-4b00-8a45-37babbca9158",
+        "notice_type": "CLASS_NOTICE",
+        "title": "关于《数据结构》本周三晚停课的通知",
+        "content": "计算机科学与技术2024级1班同学：本周三晚（12月16日 19:00-21:00）《数据结构》因教师出差停课一次，补课时间另行通知。",
+        "sender_id": "2a9364ca-7d69-4afb-bbab-a2a5784e6649",
+        "sender_name": "张明远",
+        "published_at": "2026-12-12T14:18:55.326427Z",
+        "created_at": "2026-12-12T14:18:55.312482Z",
+        "read_at": "2026-12-12T14:21:28.939743Z"
+      },
+      "request_id": "1b8cbdcb-958f-4ba5-82e2-8163f195c076"
+    }
+  },
+  "student1_read_all_idempotent": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "全部通知已标记为已读",
+      "data": {
+        "updated_count": 0
+      },
+      "request_id": "d98cb90f-6595-4e0d-a7f8-7cccc92107d1"
+    }
+  },
+  "student2_unread_before": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "操作成功",
+      "data": {
+        "items": [
+          {
+            "id": "67d52019-799a-4b00-8a45-37babbca9158",
+            "notice_type": "CLASS_NOTICE",
+            "title": "关于《数据结构》本周三晚停课的通知",
+            "content": "计算机科学与技术2024级1班同学：本周三晚（12月16日 19:00-21:00）《数据结构》因教师出差停课一次，补课时间另行通知。",
+            "sender_id": "2a9364ca-7d69-4afb-bbab-a2a5784e6649",
+            "sender_name": "张明远",
+            "published_at": "2026-12-12T14:18:55.326427Z",
+            "created_at": "2026-12-12T14:18:55.312482Z",
+            "read_at": null
+          }
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 20
+      },
+      "request_id": "0fd97f87-cdd2-4f74-946f-e8cea69142c6"
+    }
+  },
+  "student2_read_all_1": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "全部通知已标记为已读",
+      "data": {
+        "updated_count": 1
+      },
+      "request_id": "6360bf68-fa56-467b-a4d9-2f46879fec82"
+    }
+  },
+  "student2_read_all_2_idempotent": {
+    "status": 200,
+    "body": {
+      "code": "OK",
+      "message": "全部通知已标记为已读",
+      "data": {
+        "updated_count": 0
+      },
+      "request_id": "24b5f8d1-af7c-480d-819f-a05d204ea1b9"
+    }
+  }
+}

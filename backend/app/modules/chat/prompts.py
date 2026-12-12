@@ -110,6 +110,10 @@ def wrap_untrusted_docs(chunks: list) -> str:
     for doc_index, _doc_key, doc_chunks in groups:
         first = doc_chunks[0]
         attrs = f'index={quoteattr(str(doc_index))} title={quoteattr(first.title)}'
+        scope = getattr(first, "scope", None)
+        if scope in ("PUBLIC", "PERSONAL"):
+            scope_label = "公共知识库" if scope == "PUBLIC" else "我的知识库"
+            attrs += f' scope={quoteattr(scope_label)}'
         if getattr(first, "source_url", None):
             attrs += f' source_url={quoteattr(first.source_url)}'
         merged_content = "\n...\n".join(

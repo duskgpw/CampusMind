@@ -18,7 +18,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.modules.chat.prompts import (
     NO_EVIDENCE_INSTRUCTION,
@@ -43,8 +45,9 @@ logger = logging.getLogger("app.chat.skills.configurable")
 
 _GENERIC_DUTY = "你是云南财经大学智能校园助手，必须依据官方资料或工具返回数据作答，未检索到依据时如实说明。"
 
-# 工具轮后允许再生成一次最终回答；工具调用次数本身由 ToolRuntime 截断（3 次）
-_MAX_TOOL_ROUNDS = 2
+# 允许「多轮读/拟稿 + 写工具草案 + 最终回复」闭环；末轮禁发 tools 确保输出文本不丢工具结果
+_MAX_TOOL_ROUNDS = 4
+_TZ_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 # F1：业务执行 Agent 的写入动作强制规则（仅在该 skill 注入，避免影响公共问答）。
 _WRITE_TOOL_RULE = (
@@ -184,13 +187,22 @@ class ConfigurableToolSkill(BaseAgentSkill):
 
     def build_messages(self, ctx: SkillContext) -> list[dict]:
         chunks = ctx.retrieved_chunks or []
+        auth_ctx_text = getattr(ctx, "authorized_context", None)
         system_parts = [self.system_prompt(), "", wrap_untrusted_docs(chunks)]
         if self.skill_id == "business_execution":
             system_parts.insert(1, _WRITE_TOOL_RULE)
+            now_text = datetime.now(_TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M (%A)")
+            system_parts.insert(2, f"当前参考时间（Asia/Shanghai）：{now_text}")
         if not chunks and not (self._include_guide_context and ctx.guide_context is not None):
             system_parts += ["", NO_EVIDENCE_INSTRUCTION]
         elif chunks:
             system_parts += ["", PARTIAL_EVIDENCE_INSTRUCTION]
+        if auth_ctx_text:
+            system_parts += [
+                "",
+                "【已授权个人偏好与记忆使用规则】用户当前配置了已启用偏好或已确认记忆（见用户输入附带上下文）；"
+                "回答个人规划、推荐或偏好相关问题时须主动遵循并说明，同时仍严禁编造未检索到的校园规定。",
+            ]
         if ctx.tool_results:
             system_parts += ["", ctx.tool_results]
         messages: list[dict] = [
@@ -201,6 +213,14 @@ class ConfigurableToolSkill(BaseAgentSkill):
         guide_text = _guide_context_text(ctx) if self._include_guide_context else None
         if guide_text:
             user_parts.append(wrap_untrusted_text(guide_text))
+        if auth_ctx_text:
+            user_parts.append(wrap_untrusted_text(auth_ctx_text))
+        prior_outputs = getattr(ctx, "prior_outputs", None) or {}
+        for agent_key, answer in prior_outputs.items():
+            if str(answer or "").strip():
+                user_parts.append(
+                    wrap_untrusted_text(f"前序协作者（{agent_key}）核查结果：\n{answer}")
+                )
         user_parts.append(wrap_untrusted_text(ctx.content))
         messages.append({"role": "user", "content": "\n\n".join(user_parts)})
         return messages
@@ -219,16 +239,23 @@ class ConfigurableToolSkill(BaseAgentSkill):
         allowed = set(self.tool_whitelist)
         messages = self.build_messages(ctx)
 
+        has_pending_writes = False
         for round_index in range(_MAX_TOOL_ROUNDS):
+            is_last_round = round_index >= _MAX_TOOL_ROUNDS - 1
             buffered: list[str] = []
             result = None
-            write_first_round = self.skill_id == "business_execution" and round_index == 0
-            tool_choice = ("required" if write_first_round else "auto") if tools else None
+            if is_last_round or has_pending_writes:
+                round_tools = None
+                tool_choice = None
+            else:
+                round_tools = tools if tools else None
+                write_first_round = self.skill_id == "business_execution" and round_index == 0
+                tool_choice = ("required" if write_first_round else "auto") if round_tools else None
             async for chunk in ctx.gateway.chat_completion_stream(
                 messages=messages,
                 model_type=self.model_type,
                 usage_type="CHAT",
-                tools=tools if tools else None,
+                tools=round_tools,
                 tool_choice=tool_choice,
             ):
                 if chunk.delta:
@@ -237,7 +264,7 @@ class ConfigurableToolSkill(BaseAgentSkill):
                     result = chunk.result
 
             tool_calls = getattr(result, "tool_calls", None) if result is not None else None
-            if not tool_calls or round_index >= _MAX_TOOL_ROUNDS - 1:
+            if not tool_calls or is_last_round:
                 for piece in buffered:
                     yield StreamEvent(event="delta", data={"content": piece})
                 if result is not None:
@@ -246,6 +273,8 @@ class ConfigurableToolSkill(BaseAgentSkill):
 
             # 工具轮：READ 并行/身份绑定/授权由 ToolRuntime 统一保证
             run = await ToolRuntime().run(self.skill_id, ctx, tool_calls, allowed_tools=allowed)
+            if run.pending_writes:
+                has_pending_writes = True
             for event in run.events:
                 yield StreamEvent(event="tool_call", data=event)
             ctx.tool_results = _merge_tool_results(ctx.tool_results, run.results)

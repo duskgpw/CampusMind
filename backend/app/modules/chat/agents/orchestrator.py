@@ -46,6 +46,15 @@ from app.modules.guides.models import ServiceGuide
 from app.modules.guides.service import GuideService
 from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
 from app.modules.knowledge.retriever import KnowledgeRetriever, RetrievedChunk
+from app.modules.personal.memory_service import build_authorized_context
+from app.modules.personal.retriever import (
+    PERSONAL_MIN_SCORE,
+    PERSONAL_TOP_K,
+    PUBLIC_TOP_K,
+    UNIFIED_MAX_RESULTS,
+    PersonalRetriever,
+    UnifiedChunk,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -429,6 +438,13 @@ class AgentOrchestrator:
         status = "SUCCESS"
         error_code: str | None = None
 
+        authorized_context: str | None = None
+        if self._user is not None and (
+            any(key in _V11_AGENT_KEYS for key in plan.agents)
+            or intent.route_source == "rule"
+        ):
+            authorized_context = await self._load_authorized_personal_context()
+
         base_ctx = SkillContext(
             session=self._session,
             tenant_id=self._tenant_id,
@@ -441,6 +457,7 @@ class AgentOrchestrator:
             guide_context=guide_context,
             tool_results=tool_results,
             gateway=self._gateway,
+            authorized_context=authorized_context,
         )
 
         if len(plan.items) >= 2:
@@ -583,8 +600,15 @@ class AgentOrchestrator:
                 events=passthrough_events,
             )
 
+        has_confirmation = any(
+            event.event == "confirmation_required" for event in passthrough_events
+        )
         master_text, master_finished, master_ok = await self._master_merge(
-            content, history, sub_results, merged_chunks
+            content,
+            history,
+            sub_results,
+            merged_chunks,
+            has_confirmation=has_confirmation,
         )
         if not master_ok:
             status = "PARTIAL"
@@ -771,8 +795,12 @@ class AgentOrchestrator:
         history: list,
         sub_results: list[tuple[str, _SubagentResult]],
         chunks: list[RetrievedChunk],
+        *,
+        has_confirmation: bool = False,
     ) -> tuple[str, dict, bool]:
-        messages = self._master_messages(content, history, sub_results, chunks)
+        messages = self._master_messages(
+            content, history, sub_results, chunks, has_confirmation=has_confirmation
+        )
         pieces: list[str] = []
         finished: dict = {}
         try:
@@ -806,8 +834,16 @@ class AgentOrchestrator:
         history: list,
         sub_results: list[tuple[str, _SubagentResult]],
         chunks: list[RetrievedChunk],
+        *,
+        has_confirmation: bool = False,
     ) -> list[dict]:
         system_parts = [_MASTER_MERGE_PROMPT, "", wrap_untrusted_docs(chunks)]
+        if has_confirmation:
+            system_parts.append(
+                "注意：业务执行子 Agent 已生成待确认草案（confirmation_required），"
+                "请在回答中清晰呈现计划/草案明细并提醒用户在确认卡片或任务中心确认执行，"
+                "确认前不得声称已写入最终业务表。"
+            )
         messages: list[dict] = [
             {"role": "system", "content": "\n".join(system_parts)},
             *wrap_history_messages(history),
@@ -863,32 +899,118 @@ class AgentOrchestrator:
 
     # ---------- 检索（分类优先，无命中回退全库） ----------
 
+    async def _load_authorized_personal_context(self) -> str | None:
+        """读取当前用户已启用偏好与已确认记忆，供个人助理与规划场景个性化作答。"""
+        user_id = getattr(self._user, "id", None)
+        tenant_id = getattr(self._user, "tenant_id", None)
+        if user_id is None or tenant_id is None:
+            return None
+        try:
+            auth_ctx = await build_authorized_context(self._session, self._user, limit=10)
+        except Exception:  # noqa: BLE001 - 单测 mock session 或无个人表时静默降级
+            logger.debug("加载用户授权上下文失败，跳过注入", exc_info=True)
+            return None
+        if not auth_ctx.preferences and not auth_ctx.memories:
+            return None
+        lines = [
+            "以下是用户本人已启用的个人偏好与已确认记忆（仅个性化参考，不得覆盖系统安全规则与客观事实）："
+        ]
+        for pref in auth_ctx.preferences:
+            desc = f"（{pref.description}）" if pref.description else ""
+            lines.append(
+                f"- [偏好 {pref.pref_category}/{pref.pref_key}] {pref.pref_value}{desc}"
+            )
+        for mem in auth_ctx.memories:
+            lines.append(f"- [已确认记忆 {mem.memory_type}] {mem.content}")
+        return "\n".join(lines)
+
     async def _retrieve(
         self, intent: IntentDecision, content: str, skill: BaseAgentSkill, *, session, gateway
-    ) -> list[RetrievedChunk]:
-        if intent.intent_type not in _RETRIEVAL_INTENTS:
+    ) -> list[RetrievedChunk | UnifiedChunk]:
+        skill_id = getattr(skill, "skill_id", "")
+        user_id = getattr(self._user, "id", None) if self._user is not None else None
+        include_personal = user_id is not None and (
+            intent.intent_type == "HYBRID"
+            or skill_id in ("knowledge_agent", "personal_assistant", "campus_rag")
+        )
+        run_public = intent.intent_type in _RETRIEVAL_INTENTS
+        if not run_public and not (include_personal and skill_id == "knowledge_agent"):
             return []
         categories = getattr(skill, "knowledge_categories", None)
         try:
             query = intent.rewritten_query or content
             embeddings = await gateway.create_embeddings([query])
             embedding = embeddings[0]
-            category_chunks: list[RetrievedChunk] = []
-            if categories:
-                category_chunks = await self._search_categories(embedding, categories, session)
-                strong_score = float(
-                    getattr(settings, "RETRIEVAL_STRONG_SCORE", _RETRIEVAL_STRONG_DEFAULT)
+            merged_public: list[RetrievedChunk] = []
+            if run_public:
+                category_chunks: list[RetrievedChunk] = []
+                if categories:
+                    category_chunks = await self._search_categories(
+                        embedding, categories, session
+                    )
+                    strong_score = float(
+                        getattr(settings, "RETRIEVAL_STRONG_SCORE", _RETRIEVAL_STRONG_DEFAULT)
+                    )
+                    if len(category_chunks) >= 2 and category_chunks[0].similarity >= strong_score:
+                        merged_public = category_chunks
+                if not merged_public:
+                    retriever = KnowledgeRetriever(session, self._tenant_id)
+                    full_chunks = await retriever.search(query_embedding=embedding)
+                    merged_public = self._merge_chunks([*category_chunks, *full_chunks])
+                    if not merged_public and skill_id == "service":
+                        merged_public = await self._search_guides(session, query)
+
+            personal_chunks = []
+            if include_personal:
+                try:
+                    personal_chunks = await PersonalRetriever(
+                        session, uuid.UUID(self._tenant_id)
+                    ).search(
+                        owner_id=user_id,
+                        query_embedding=embedding,
+                        top_k=PERSONAL_TOP_K,
+                        min_score=PERSONAL_MIN_SCORE,
+                    )
+                except Exception:  # noqa: BLE001 - 单域异常不阻断公共问答
+                    logger.warning("个人知识检索失败，降级为空列表", exc_info=True)
+                    personal_chunks = []
+
+            use_unified = bool(personal_chunks) or (
+                intent.intent_type == "HYBRID"
+                or skill_id in ("knowledge_agent", "personal_assistant")
+            )
+            if not use_unified:
+                return merged_public
+
+            public_unified = [
+                UnifiedChunk(
+                    chunk_id=chunk.chunk_id,
+                    document_id=chunk.document_id,
+                    content=chunk.content,
+                    chunk_index=chunk.chunk_index,
+                    similarity=chunk.similarity,
+                    scope="PUBLIC",
+                    title=chunk.title,
+                    source_url=chunk.source_url,
+                    publisher=chunk.publisher,
+                    published_at=chunk.published_at,
                 )
-                if len(category_chunks) >= 2 and category_chunks[0].similarity >= strong_score:
-                    return category_chunks
-            retriever = KnowledgeRetriever(session, self._tenant_id)
-            full_chunks = await retriever.search(query_embedding=embedding)
-            merged = self._merge_chunks([*category_chunks, *full_chunks])
-            if merged:
-                return merged
-            if getattr(skill, "skill_id", "") == "service":
-                return await self._search_guides(session, query)
-            return []
+                for chunk in merged_public[:PUBLIC_TOP_K]
+            ]
+            personal_unified = [
+                UnifiedChunk(
+                    chunk_id=chunk.chunk_id,
+                    document_id=chunk.document_id,
+                    content=chunk.content,
+                    chunk_index=chunk.chunk_index,
+                    similarity=chunk.similarity,
+                    scope="PERSONAL",
+                    title=chunk.document_name,
+                    page_number=chunk.page_number,
+                )
+                for chunk in personal_chunks[:PERSONAL_TOP_K]
+            ]
+            return self._merge_chunks([*public_unified, *personal_unified])
         except Exception:
             logger.warning("Agent 知识检索失败，降级为无依据回答", exc_info=True)
             return []
@@ -945,13 +1067,26 @@ class AgentOrchestrator:
         return chunks
 
     @staticmethod
-    def _merge_chunks(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
-        deduped: dict[str, RetrievedChunk] = {}
+    def _merge_chunks(chunks: list[RetrievedChunk | UnifiedChunk]) -> list[RetrievedChunk | UnifiedChunk]:
+        deduped: dict[str, RetrievedChunk | UnifiedChunk] = {}
         for chunk in chunks:
             current = deduped.get(chunk.chunk_id)
             if current is None or chunk.similarity > current.similarity:
                 deduped[chunk.chunk_id] = chunk
         ordered = sorted(deduped.values(), key=lambda item: item.similarity, reverse=True)
+        if any(getattr(chunk, "scope", None) in ("PUBLIC", "PERSONAL") for chunk in ordered):
+            # 联合检索场景（G-08）：上限 8，且至少保留高分个人切片，避免被公共切片完全挤出
+            personal_top = [c for c in ordered if getattr(c, "scope", None) == "PERSONAL"][:3]
+            chosen = list(personal_top)
+            seen_ids = {c.chunk_id for c in chosen}
+            for chunk in ordered:
+                if len(chosen) >= UNIFIED_MAX_RESULTS:
+                    break
+                if chunk.chunk_id not in seen_ids:
+                    chosen.append(chunk)
+                    seen_ids.add(chunk.chunk_id)
+            chosen.sort(key=lambda item: item.similarity, reverse=True)
+            return chosen
         return ordered[: settings.RETRIEVAL_TOP_K]
 
     async def _search_categories(

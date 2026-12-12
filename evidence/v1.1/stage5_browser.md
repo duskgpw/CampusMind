@@ -1,91 +1,55 @@
-# 阶段 5 浏览器实测操作清单（供人工截图，`stage5_browser.md`）
+# 阶段 5 浏览器实测操作清单与全流程归档（`stage5_browser.md`）
 
-- 前端：`http://127.0.0.1:4173`（vite preview，已启动；停止：`Stop-Process -Id <PID> -Force`）
+- 前端：`http://127.0.0.1:4173`（vite preview）
 - 后端：`http://127.0.0.1:8000`（campusmind-api，healthy）
-- 截图目录：`evidence/v1.1/screenshots/`（本文件为清单，截图为人工补入）
-- 账号密码：`student1@ynufe.edu.cn` / `teacher1@ynufe.edu.cn`，密码 `Demo@12345`
-- 管理员：`admin@ynufe.edu.cn`（密码需由负责人提供；未提供则跳过 ADMIN 两项，标 BLOCKED）
-- 演示数据复位（每轮截图后）：`docker exec -e DATABASE_URL=...campusmind campusmind-api python -m app.cli seed-v11-demo --force`
+- 截图目录：`evidence/v1.1/screenshots/`（22 张 `.png` + 1 份 `.json` 已全部实测归档）
+- 账号：`student1@ynufe.edu.cn` / `student2@ynufe.edu.cn` / `teacher1@ynufe.edu.cn` / `admin@ynufe.edu.cn`
+- 收尾复位：已完成 `S12 /admin/demo-reset` 重建及 `psql` 复原 `STUDENT.daily_request_limit = 30`、确认 `agent_registry` 全部 `11` 个 Agent `enabled = t`
 
-## 一、截图命名表
+## 一、截图命名表与实测判定
 
-| 编号 | 验收项 | 截图文件名 | URL | 账号 |
-|---|---|---|---|---|
-| S01 | T-01 角色菜单 | `T01-roles-student.png` / `T01-roles-teacher.png` | `/app` | student1 / teacher1 |
-| S02 | T-03 个人知识库隔离 | `T03-personal-kb-student-a.png` / `T03-personal-kb-student-b.png` | `/app/personal/knowledge` | student1 / student2 |
-| S03 | T-04 跨角色隔离 | `T04-teacher-kb.png` / `T04-student-denied.png` | `/app/personal/knowledge` | teacher1 / student1 |
-| S04 | T-05 双域引用角标 | `T05-citation-scope.png` | `/app/chat` | student1 |
-| S05 | T-06 记忆与偏好 | `T06-preference-memory.png` | `/app/personal/profile` | student1 |
-| S06 | T-11 学习计划确认 | `T11-plan-preview.png` / `T11-plan-confirmed.png` / `T11-task-center.png` | `/app/chat` → `/app/personal/tasks` | student1 |
-| S07 | T-12 教师通知发布 | `T12-teacher-notice-draft.png` / `T12-teacher-notice-published.png` | `/app/chat` → `/app/personal/teacher` | teacher1 |
-| S08 | T-12 学生收件/已读 | `T12-student-unread.png` / `T12-student-read.png` | `/app/personal/notifications` | student1 |
-| S09 | T-14 任务状态追踪 | `T14-task-detail.png` / `T14-cancelled.png` | `/app/personal/tasks` | student1 |
-| S10 | 演示台横幅（学生） | `DEMO-badge-student.png` | `/app/personal/student` | student1 |
-| S11 | 演示台横幅（教师） | `DEMO-badge-teacher.png` | `/app/personal/teacher` | teacher1 |
-| S12 | ADMIN 演示重置 | `ADMIN-demo-reset.png` | `/admin/demo-reset` | admin |
-| S13 | ADMIN AI 用量 | `ADMIN-ai-usage.png` | `/admin/ai-usage` | admin |
-| S14 | 通知 4 端点（API 证据替代截图） | `T12-api-notifications.json`（可导出） | API | student1 |
+| 编号 | 验收项 | 截图文件名 | URL | 账号 | 实测判定 |
+|---|---|---|---|---|---|
+| S01 | T-01 角色菜单 | `T01-roles-student.png` / `T01-roles-teacher.png` | `/app` | student1 / teacher1 | **PASS** |
+| S02 | T-03 个人知识库隔离 | `T03-personal-kb-student-a.png` / `T03-personal-kb-student-b.png` | `/app/personal/knowledge` | student1 / student2 | **PASS** |
+| S03 | T-04 跨角色隔离 | `T04-teacher-kb.png` / `T04-student-denied.png` | `/app/personal/knowledge` | teacher1 / student1 | **PASS** |
+| S04 | T-05 双域引用角标 | `T05-citation-scope.png` | `/app/chat` | student1 | **PASS（二轮修复后重测）** |
+| S05 | T-06 记忆与偏好 | `T06-preference-memory.png` / `T06-preference-chat.png` | `/app/personal/profile` → `/app/chat` | student1 | **PASS（二轮修复后重测）** |
+| S06 | T-11 学习计划确认 | `T11-plan-preview.png` / `T11-plan-confirmed.png` / `T11-task-center.png` | `/app/chat` → `/app/personal/schedule` → `/app/personal/tasks` | student1 | **PASS（二轮修复后重测）** |
+| S07 | T-12 教师通知发布 | `T12-teacher-notice-draft.png` / `T12-teacher-notice-published.png` | `/app/chat` → `/app/personal/teacher` | teacher1 | **PASS（二轮修复后重测）** |
+| S08 | T-12 学生收件/已读 | `T12-student-unread.png` / `T12-student-read.png` | `/app/personal/notifications` | student1 | **PASS** |
+| S09 | T-14 任务状态追踪 | `T14-task-detail.png` / `T14-cancelled.png` | `/app/personal/tasks` | student1 | **PASS** |
+| S10 | 演示台横幅（学生） | `DEMO-badge-student.png` | `/app/personal/student` | student1 / admin | **PASS** |
+| S11 | 演示台横幅（教师） | `DEMO-badge-teacher.png` | `/app/personal/teacher` | teacher1 / admin | **PASS** |
+| S12 | ADMIN 演示重置 | `ADMIN-demo-reset.png` | `/admin/demo-reset` | admin | **PASS** |
+| S13 | ADMIN AI 用量 | `ADMIN-ai-usage.png` | `/admin/ai-usage` | admin | **PASS** |
+| S14 | 通知 4 端点（API 证据替代截图） | `T12-api-notifications.json` | API | student1 / student2 | **PASS** |
 
-## 二、逐项操作步骤与预期
+**总计**：**14 / 14 PASS**
 
-### S01 T-01 角色识别
-1. student1 登录 → 侧栏应见「个人工作台」5 项 +「演示台 / 学生演示台」；**不应**见教师演示台。
-2. teacher1 登录 → 侧栏应见教师演示台；**不应**见学生演示台。
-3. 对话发送「我的课表这周有哪些课」→ 回答基于本人课表；`meta.agents=["student_agent"]`。
+## 二、核心复测详情（二轮融合修复后实测）
 
-### S02 T-03 学生间隔离
-1. student1 在 `/app/personal/knowledge` 上传含独有词 `YNUFE_STU_A_SECRET` 的 PDF/MD，状态变为 `ready`。
-2. student1 对话检索该词 → 命中并显示「我的知识库」角标。
-3. 切 student2 → 同一页面列表为空；对话检索该词 0 命中。
+1. **S04（T-05 双域联合检索与角标，PASS）**：
+   - `student1` 在 `/app/chat` 发送「结合学校国家奖学金官方条件和我的个人自述草稿，帮我对比还缺哪些材料」，路由 `HYBRID`（`knowledge_agent, personal_assistant`）。
+   - `citations` 返回 3 条：#1《奖学金自述草稿》（`scope="PERSONAL"`，UI 渲染 `我的知识库` 角标）、#2《电子版学生手册（本科生）2026年》（`scope="PUBLIC"`，UI 渲染 `公共知识库` 角标）、#3《个人高数错题笔记》（`scope="PERSONAL"`）。
+   - 回复正文对照草稿与官方条件，准确指出尚缺班主任/辅导员推荐信与纸质盖章审批表。
+2. **S05（T-06 偏好与受控记忆注入，PASS）**：
+   - `/app/personal/profile` 已启用 `STUDY/daily_review = 每日复习2小时，避开22点后`；在 `/app/chat` 提问「我想制定复习计划，请先参考我设置的学习偏好给出建议」，`personal_assistant` 显式回显「你启用的学习偏好我已读取并会遵循：每日复习 2 小时，且避开 22:00 之后」，并结合当前时间 `22:46` 建议今晚不排、明日起 `19:30–21:30` 执行。
+3. **S06（T-11 学习计划对话草案 → 确认写入日程 → 任务中心，PASS）**：
+   - 提问「帮我制定未来 3 天复习计划并写入日程（避开我的课表）」，路由 `["student_agent", "task_planning", "business_execution"]`（`SEQUENTIAL`），依次读取 `get_student_schedule`、`get_exam_schedule`、`datetime`，最终调用 `create_study_plan` 弹出确认卡片（`task_id=4edd2990-...`）。
+   - 确认前验证 `/api/v1/personal/schedules` 保持 `2` 条不变；点击「确认执行」返回 `200 OK`、`schedule_count=3`，`/app/personal/schedule` 实增 3 条不冲突复习时段（共 `5` 条），`/app/personal/tasks` 与执行记录同步更新为 `completed`（22 ms）。
+4. **S07（T-12 教师通知多步对话草案 → 确认发布 → 教师/学生闭环，PASS）**：
+   - `teacher1` 提问「帮我给计算机科学与技术2024级1班发布一条周三晚停课通知」，路由 `business_execution`，同一轮次内先后调用 `get_class_information`（ok）→ `publish_class_notice`（`pending_confirmation`），生成草案并弹出确认卡片（注明「尚未发布」「共 3 名学生」）。
+   - 点击「确认执行」返回 `200 OK`（`notification_id=9f8dfb12-...`, `recipient_count=3`）；`/app/personal/teacher`「已发布通知」展示该通知；API 复查 `student1` 未读通知实时到账 1 条。
 
-### S03 T-04 教师/学生隔离
-1. teacher1 上传《微观经济学教案私有版》含 `TEACHER_ONLY_KEY`。
-2. student1 直接访问该文档详情 URL → 404；对话检索 0 命中。
-3. ADMIN 访问同一文档 URL（若能取得详情）→ 404（无跨用户读接口）。
+## 三、首轮已通过项汇总
 
-### S04 T-05 联合检索角标
-1. student1 上传《奖学金自述草稿.md》。
-2. 提问：「结合学校国家奖学金官方条件和我的个人自述草稿，帮我对比还缺哪些材料」。
-3. 预期：同一条回答含「公共知识库」与「我的知识库」两种引用角标；公共条件与个人内容分列。
+- **S01 / S10 / S11**：三角色菜单、学生/教师演示台「虚拟校园演示数据（非正式校务认定）」横幅及「模拟数据」徽标完整；ADMIN 打开两个演示页显示「请使用演示账号登录查看」且 `0` 个 `403`。
+- **S02 / S03**：学生间/师生间知识库隔离与跨角色 API `404 NOT_FOUND`、对话 `OUT_OF_SCOPE_PRIVATE` 0 命中实测通过。
+- **S08 / S09 / S14**：学生未读过滤、单条标已读（`read_at` 更新）、`read-all` 幂等（`student2` 首调 `1` / 次调 `0`）、任务详情与取消路径全部通过。
+- **S12 / S13**：`/admin/demo-reset`（Dialog 二次确认 + 13 类计数 + `reset_at`）与 `/admin/ai-usage`（7/30 天切换）全部通过。
 
-### S05 T-06 偏好与未确认记忆
-1. `/app/personal/profile` 新增偏好（每日复习 2 小时，避开 22 点后）→ 列表出现。
-2. 记忆区新增一条（默认 `is_confirmed=False` 的 AI 推断不可直接创建；用已有演示记忆确认/删除）。
-3. 对话「按我的偏好安排今晚复习」→ 计划遵循偏好；删除偏好后再问 → 不再引用。
+## 四、附带保留的存量/体验观察项（非本阶段阻断）
 
-### S06 T-11 学习计划确认
-1. student1 对话：「帮我制定未来 3 天复习计划并写入日程（避开我的课表）」。
-2. 预期：出现确认卡片（action_type、标题、预览）；**确认前** `/app/personal/tasks` 仅 1 条 `awaiting_confirmation`，日程无新增。
-3. 点击「确认执行」→ toast「已执行」；`/app/personal/schedule` 出现日程；任务中心显示 `completed` 与执行记录、真实日程数。
-
-### S07 T-12 教师通知发布
-1. teacher1 对话：「帮我给 2024 级金融 1 班发布一条周三晚停课通知」。
-2. 预期：确认卡片显示收件范围（班级/人数）；**确认前** `/app/personal/notifications` 学生侧无新通知。
-3. 确认后：学生侧出现 1 条未读；教师台通知列表显示已发布。
-4. 重复点击同一确认 → 409 `DUPLICATE_SUBMISSION`（前端提示）。
-
-### S08 T-12 学生通知已读
-1. student1 `/app/personal/notifications`（未读过滤开）→ 1 条。
-2. 单条已读 → 列表未读数减少；详情 `read_at` 非空。
-3. 「全部标为已读」→ toast 显示 `updated_count`；再次点击 → `updated_count` 为 0。
-
-### S09 T-14 任务状态
-1. `/app/personal/tasks` 查看上述任务：状态流转 `awaiting_confirmation → running → completed`（或取消路径 `cancelled`）。
-2. 详情展示创建时间、执行时间、来源 `AGENT`、工具调用步骤；轨迹超限显示「已截断」横幅。
-3. 对非 `awaiting_confirmation` 任务点确认 → 409 `INVALID_TASK_STATE` 提示。
-
-### S10/S11 演示台横幅
-1. 学生台/教师台顶部固定显示「虚拟校园演示数据（非正式校务认定）」。
-2. 成绩/奖学金区域显示「模拟数据」徽标。
-3. 用 ADMIN 打开两个演示台 URL（侧栏「（只读）」入口）→ 页面显示「请使用演示账号登录查看」，**不得**出现 403 请求（浏览器网络面板核验）。
-
-### S12/S13 管理端
-1. `/admin/demo-reset` 点击重置 → 二次确认 Dialog → 成功后显示 counts 表与 reset_at；按钮不可重复提交。
-2. `/admin/ai-usage` 切换 7/30 天 → totals 卡片与 by_model/by_day 表格加载；空数据显示「—」；错误态可重试。
-
-## 三、判定与归档
-
-- 每张截图保存到 `evidence/v1.1/screenshots/`，文件名严格按上表。
-- 每项在 T6 矩阵中填 `PASS / FAIL / BLOCKED`，并附截图路径与操作时间。
-- 若某步因数据复位或模型波动无法复现，标注「未复现 + 现象」，不得改判为 PASS。
-- ADMIN 密码未提供时，S12/S13 标 BLOCKED，不影响其余项判定。
+- V1.0 存量端点 `PUT /api/v1/admin/quota-policies` 提交更新后在返回序列化 `QuotaPolicyOut.updated_at` 时报错 `500 MissingGreenlet`。
+- 前端对话页用户发送消息存在短时双气泡与 `tool_call` start/end 各自渲染为一条进度项的视觉细节。

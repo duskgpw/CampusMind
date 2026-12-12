@@ -33,6 +33,8 @@ class SkillContext:
     # C-ORCH-CONTEXT@1：SEQUENTIAL 第 N 步的前序输出映射 {前序 agent_key: answer}；
     # SINGLE/PARALLEL 与首步为空字典
     prior_outputs: dict[str, str] = field(default_factory=dict)
+    # 用户授权上下文（仅 is_active 偏好 + is_confirmed 记忆），缺省为空
+    authorized_context: str | None = None
 
 
 @dataclass
@@ -49,17 +51,19 @@ def build_citations(chunks: list) -> list[dict]:
     for doc_index, doc_id, doc_chunks in group_chunks_by_document(chunks):
         first = doc_chunks[0]
         body = getattr(first, "content", None) or ""
-        citations.append(
-            {
-                "index": doc_index,
-                "document_id": doc_id,
-                "title": first.title,
-                "publisher": first.publisher,
-                "published_at": first.published_at.isoformat() if first.published_at else None,
-                "source_url": first.source_url,
-                "snippet": body[:120] + "…" if len(body) > 120 else body,
-            }
-        )
+        item = {
+            "index": doc_index,
+            "document_id": doc_id,
+            "title": first.title,
+            "publisher": first.publisher,
+            "published_at": first.published_at.isoformat() if first.published_at else None,
+            "source_url": first.source_url,
+            "snippet": body[:120] + "…" if len(body) > 120 else body,
+        }
+        scope = getattr(first, "scope", None)
+        if scope in ("PUBLIC", "PERSONAL"):
+            item["scope"] = scope
+        citations.append(item)
     return citations
 
 
