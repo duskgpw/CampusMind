@@ -58,3 +58,41 @@ class UsageLogOut(BaseModel):
     total_tokens: int
     estimated_cost: float
     created_at: datetime
+
+
+# ---------- C-API-USAGE-STATS@1 ----------
+
+
+class UsageStatsBucketOut(BaseModel):
+    requests: int = 0
+    success: int = 0
+    failed: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_cents: int = 0
+
+
+class UsageByModelOut(UsageStatsBucketOut):
+    model_name: str
+
+
+class UsageByDayOut(UsageStatsBucketOut):
+    usage_date: date
+
+
+class UsageByUsageTypeOut(UsageStatsBucketOut):
+    usage_type: str
+
+
+class UsageStatsRangeOut(BaseModel):
+    start: date
+    end: date
+    days: int
+
+
+class UsageStatsOut(BaseModel):
+    range: UsageStatsRangeOut
+    totals: UsageStatsBucketOut
+    by_model: list[UsageByModelOut] = Field(default_factory=list)
+    by_day: list[UsageByDayOut] = Field(default_factory=list)
+    by_usage_type: list[UsageByUsageTypeOut] = Field(default_factory=list)

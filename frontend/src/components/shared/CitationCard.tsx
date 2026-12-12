@@ -48,6 +48,19 @@ export function CitationCard({ citation, index, className }: CitationCardProps) 
         </div>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+        {citation.scope && (
+          <Badge
+            variant="outline"
+            className={cn(
+              'h-4 px-1.5 text-[10px] font-normal',
+              citation.scope === 'PUBLIC'
+                ? 'border-primary/30 text-primary'
+                : 'border-emerald-500/40 text-emerald-600',
+            )}
+          >
+            {citation.scope === 'PUBLIC' ? '公共知识库' : '我的知识库'}
+          </Badge>
+        )}
         {citation.publisher && (
           <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
             {citation.publisher}

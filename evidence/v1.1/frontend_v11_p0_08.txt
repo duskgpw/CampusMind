@@ -1,0 +1,105 @@
+CampusMind V1.1 · V11-P0-08 T8 路由装配与全端构建证据（C-UI-BASELINE@1）
+======================================================================
+
+记录时间：2026-12-12（本会话实跑，命令与输出原样摘录，非转述数字）
+基线：235 passed（V11-P0-07 收口基线）+ T1 新增 10 例（test_v11_usage_stats.py）= 期望 245
+范围：App.tsx 9 条路由 + WorkspaceLayout / AdminLayout 导航 + 后端全量 pytest + 前端 tsc + vite build
+
+零、装配摘要
+----------------------------------------------------------------------
+frontend/src/App.tsx（/app 子路由新增 7 条、/admin 子路由新增 2 条，均为 lazy 代码分割）
+  /app/personal/profile        -> PersonalProfilePage
+  /app/personal/tasks          -> PersonalTasksPage
+  /app/personal/schedule       -> PersonalSchedulePage
+  /app/personal/knowledge      -> PersonalKnowledgePage
+  /app/personal/notifications  -> PersonalNotificationsPage
+  /app/personal/student        -> StudentDemoPage
+  /app/personal/teacher        -> TeacherDemoPage
+  /admin/demo-reset            -> AdminDemoResetPage（位于既有 /admin 子路由内，受 RequireAdmin 守卫）
+  /admin/ai-usage              -> AdminAiUsagePage（同上）
+
+frontend/src/components/layout/WorkspaceLayout.tsx
+  新增分组「个人工作台」：profile / tasks / schedule / knowledge / notifications（全角色可见，数据由后端按 token 隔离）
+  新增分组「演示台」，按角色挂载（REQ-UI-NAV-01）：
+    STUDENT -> /app/personal/student（学生演示台）
+    TEACHER -> /app/personal/teacher（教师演示台）
+    ADMIN   -> 两个演示台入口均显示，标签带「（只读）」，页面自身只读守卫由 T6 实现
+  既有 6 项基础导航（工作台/AI 助手/校园通知/办事指南/服务请求/个人中心）与 ADMIN 的「管理后台」入口保持不变
+
+frontend/src/components/layout/AdminLayout.tsx
+  新增 2 项：「演示重置」(/admin/demo-reset, RotateCcw)、「AI 用量」(/admin/ai-usage, ChartColumn)，追加在审计日志之后
+
+一、后端全量 pytest（容器内实跑）
+----------------------------------------------------------------------
+命令：
+docker exec -e TEST_DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind_test -e TEST_REDIS_URL=redis://redis:6379/15 campusmind-api python -m pytest -q --tb=short
+
+输出（尾部原样）：
+........................................................................ [ 29%]
+........................................................................ [ 58%]
+........................................................................ [ 88%]
+.............................                                            [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fitz/__init__.py:17
+  /usr/local/lib/python3.12/site-packages/fitz/__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+245 passed, 1 warning in 265.32s (0:04:25)
+
+统计：245 passed / 0 failed（与期望 245 一致，无差异）
+退出码：0
+墙钟耗时：272s（pytest 自报 265.32s）
+警告：1 条（第三方 fitz 弃用提示，非本仓库代码）
+
+二、前端类型检查
+----------------------------------------------------------------------
+工作目录：frontend
+命令：npx tsc --noEmit -p tsconfig.json
+输出：（无输出）
+退出码：0
+墙钟耗时：6442ms
+
+三、前端生产构建
+----------------------------------------------------------------------
+工作目录：frontend
+命令：npm run build（package.json: "build": "tsc && vite build"）
+输出（头部与尾部原样）：
+> campusmind-frontend@0.1.0 build
+> tsc && vite build
+
+The CJS build of Vite's Node API is deprecated. ...
+vite v5.4.21 building for production...
+transforming...
+✓ 2035 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                      1.14 kB │ gzip:   0.76 kB
+dist/assets/index-Mp0rEVoc.css                      43.25 kB │ gzip:   8.16 kB
+...
+dist/assets/AdminAiUsagePage-CwbdOQY2.js             6.91 kB │ gzip:   2.46 kB
+dist/assets/AdminDemoResetPage-Dp5bX84O.js           4.02 kB │ gzip:   2.12 kB
+dist/assets/PersonalTasksPage-vkJ5RDDG.js           12.29 kB │ gzip:   3.99 kB
+dist/assets/PersonalProfilePage-CGcLIwXI.js         11.96 kB │ gzip:   4.14 kB
+dist/assets/PersonalSchedulePage-CC-zGEov.js        12.26 kB │ gzip:   4.57 kB
+dist/assets/PersonalKnowledgePage-D1U0a2Ce.js       10.98 kB │ gzip:   4.09 kB
+dist/assets/PersonalNotificationsPage-KohIan3a.js    4.40 kB │ gzip:   2.09 kB
+dist/assets/StudentDemoPage-Dnbzk1cd.js              8.30 kB │ gzip:   2.79 kB
+dist/assets/TeacherDemoPage-YFkrtcwU.js              6.20 kB │ gzip:   2.34 kB
+dist/assets/ChatPage-C62Sari4.js                    27.69 kB │ gzip:   9.81 kB
+dist/assets/SafeMarkdown-B8Qge3ml.js               173.40 kB │ gzip:  53.00 kB
+dist/assets/index-XOq4g3yu.js                      381.62 kB │ gzip: 121.49 kB
+✓ built in 4.70s
+
+统计：2035 modules transformed
+退出码：0
+墙钟耗时：12s（vite 自报 4.70s）
+产物：frontend/dist 合计 924,823 字节（约 1003 KiB / 0.90 MiB），共 58 个文件；
+      assets 目录 923,545 字节；入口 JS dist/assets/index-XOq4g3yu.js 381.62 kB（gzip 121.49 kB）；
+      新增 9 个页面 chunk 均已单独分包（上列 Personal* / StudentDemo / TeacherDemo / AdminAiUsage / AdminDemoReset）。
+
+四、范围说明
+----------------------------------------------------------------------
+- 本任务仅改动 3 个前端装配文件并新建本 evidence，未改页面 / api / 后端代码。
+- 未提交 git；未额外运行其它静态检查（仅上述 tsc 与 build 自带的 tsc）。
+- 后端用例数 245 与期望完全一致，无需说明差异。

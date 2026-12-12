@@ -4,12 +4,19 @@ import {
   Bell,
   BookOpen,
   Bot,
+  CalendarDays,
   ClipboardList,
+  GraduationCap,
+  IdCard,
+  Inbox,
   LayoutDashboard,
+  Library,
+  ListTodo,
   LogOut,
   Menu,
   Monitor,
   Moon,
+  Presentation,
   Shield,
   Sun,
   User as UserIcon,
@@ -37,6 +44,25 @@ const NAV_ITEMS = [
   { to: '/app/requests', label: '服务请求', icon: ClipboardList, end: false },
   { to: '/app/profile', label: '个人中心', icon: UserIcon, end: false },
 ];
+
+/** 个人工作台：所有角色可见（后端按 token 隔离数据） */
+const PERSONAL_NAV_ITEMS = [
+  { to: '/app/personal/profile', label: '个人档案', icon: IdCard },
+  { to: '/app/personal/tasks', label: '任务与确认', icon: ListTodo },
+  { to: '/app/personal/schedule', label: '我的日程', icon: CalendarDays },
+  { to: '/app/personal/knowledge', label: '我的知识库', icon: Library },
+  { to: '/app/personal/notifications', label: '我的通知', icon: Inbox },
+];
+
+/** 演示台按角色挂载；ADMIN 两会话均可进入，页面自身对 ADMIN 只读提示（T6） */
+const DEMO_NAV_ITEMS: Record<UserRole, { to: string; label: string; icon: typeof GraduationCap }[]> = {
+  STUDENT: [{ to: '/app/personal/student', label: '学生演示台', icon: GraduationCap }],
+  TEACHER: [{ to: '/app/personal/teacher', label: '教师演示台', icon: Presentation }],
+  ADMIN: [
+    { to: '/app/personal/student', label: '学生演示台（只读）', icon: GraduationCap },
+    { to: '/app/personal/teacher', label: '教师演示台（只读）', icon: Presentation },
+  ],
+};
 
 const ROLE_LABEL: Record<UserRole, string> = {
   STUDENT: '学生',
@@ -80,6 +106,7 @@ function navLinkClass(isActive: boolean): string {
 
 function NavList({ onNavigate }: { onNavigate?: () => void }) {
   const user = useAuthStore((s) => s.user);
+  const demoItems = user ? DEMO_NAV_ITEMS[user.role] : [];
   return (
     <nav className="flex flex-col gap-1 px-3">
       {NAV_ITEMS.map((item) => (
@@ -94,6 +121,38 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
           {item.label}
         </NavLink>
       ))}
+      {user && (
+        <>
+          <p className="mt-2 px-3 pb-1 text-xs font-medium text-muted-foreground">个人工作台</p>
+          {PERSONAL_NAV_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => navLinkClass(isActive)}
+              onClick={onNavigate}
+            >
+              <item.icon className="h-4 w-4 shrink-0" />
+              {item.label}
+            </NavLink>
+          ))}
+        </>
+      )}
+      {demoItems.length > 0 && (
+        <>
+          <p className="mt-2 px-3 pb-1 text-xs font-medium text-muted-foreground">演示台</p>
+          {demoItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => navLinkClass(isActive)}
+              onClick={onNavigate}
+            >
+              <item.icon className="h-4 w-4 shrink-0" />
+              {item.label}
+            </NavLink>
+          ))}
+        </>
+      )}
       {user?.role === 'ADMIN' && (
         <NavLink
           to="/admin"

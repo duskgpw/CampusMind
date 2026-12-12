@@ -17,6 +17,16 @@ const NoticesPage = lazy(() => import('@/pages/workspace/NoticesPage'));
 const GuidesFaqPage = lazy(() => import('@/pages/workspace/GuidesFaqPage'));
 const ServiceRequestsPage = lazy(() => import('@/pages/workspace/ServiceRequestsPage'));
 const ProfilePage = lazy(() => import('@/pages/workspace/ProfilePage'));
+// 个人工作台与演示台（v1.1 P0-08）
+const PersonalProfilePage = lazy(() => import('@/pages/workspace/personal/PersonalProfilePage'));
+const PersonalTasksPage = lazy(() => import('@/pages/workspace/personal/PersonalTasksPage'));
+const PersonalSchedulePage = lazy(() => import('@/pages/workspace/personal/PersonalSchedulePage'));
+const PersonalKnowledgePage = lazy(() => import('@/pages/workspace/personal/PersonalKnowledgePage'));
+const PersonalNotificationsPage = lazy(
+  () => import('@/pages/workspace/personal/PersonalNotificationsPage'),
+);
+const StudentDemoPage = lazy(() => import('@/pages/workspace/personal/StudentDemoPage'));
+const TeacherDemoPage = lazy(() => import('@/pages/workspace/personal/TeacherDemoPage'));
 const AdminUsersPage = lazy(() => import('@/pages/admin/AdminUsersPage'));
 const AdminAuditPage = lazy(() => import('@/pages/admin/AdminAuditPage'));
 const AdminKnowledgePage = lazy(() => import('@/pages/admin/AdminKnowledgePage'));
@@ -25,6 +35,8 @@ const AdminGuidesPage = lazy(() => import('@/pages/admin/AdminGuidesPage'));
 const AdminTicketsPage = lazy(() => import('@/pages/admin/AdminTicketsPage'));
 const AdminModelsQuotasPage = lazy(() => import('@/pages/admin/AdminModelsQuotasPage'));
 const AdminAgentsPage = lazy(() => import('@/pages/admin/AdminAgentsPage'));
+const AdminDemoResetPage = lazy(() => import('@/pages/admin/AdminDemoResetPage'));
+const AdminAiUsagePage = lazy(() => import('@/pages/admin/AdminAiUsagePage'));
 
 function PageFallback() {
   return (
@@ -123,6 +135,13 @@ export default function App() {
             <Route path="guides" element={<GuidesFaqPage />} />
             <Route path="requests" element={<ServiceRequestsPage />} />
             <Route path="profile" element={<ProfilePage />} />
+            <Route path="personal/profile" element={<PersonalProfilePage />} />
+            <Route path="personal/tasks" element={<PersonalTasksPage />} />
+            <Route path="personal/schedule" element={<PersonalSchedulePage />} />
+            <Route path="personal/knowledge" element={<PersonalKnowledgePage />} />
+            <Route path="personal/notifications" element={<PersonalNotificationsPage />} />
+            <Route path="personal/student" element={<StudentDemoPage />} />
+            <Route path="personal/teacher" element={<TeacherDemoPage />} />
           </Route>
         </Route>
 
@@ -146,6 +165,8 @@ export default function App() {
               <Route path="models" element={<AdminModelsQuotasPage />} />
               <Route path="agents" element={<AdminAgentsPage />} />
               <Route path="audit" element={<AdminAuditPage />} />
+              <Route path="demo-reset" element={<AdminDemoResetPage />} />
+              <Route path="ai-usage" element={<AdminAiUsagePage />} />
             </Route>
           </Route>
         </Route>

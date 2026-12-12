@@ -70,11 +70,18 @@ export function useSSEChat() {
     setPendingConfirmation(null);
   }, []);
 
-  /** 定稿后清理流式过渡态,由页面在消费完 outcome 后调用 */
+  /**
+   * 定稿后清理流式过渡态,由页面在消费完 outcome 后调用。
+   * 不清除尚未操作的 pendingConfirmation/toolCalls:确认卡片需在流结束后保持可操作,
+   * 仅由 clearPendingConfirmation、确认/取消动作或新一轮 send() 清理(REQ-UI-CONFIRM-05)。
+   */
   const reset = useCallback(() => {
     setPhase('idle');
     setStreaming(null);
-    setToolCalls([]);
+  }, []);
+
+  /** 确认/取消完成后仅清确认态,保留 toolCalls 供结果追溯 */
+  const clearPendingConfirmation = useCallback(() => {
     setPendingConfirmation(null);
   }, []);
 
@@ -161,5 +168,14 @@ export function useSSEChat() {
     };
   }, []);
 
-  return { phase, streaming, toolCalls, pendingConfirmation, send, stop, reset };
+  return {
+    phase,
+    streaming,
+    toolCalls,
+    pendingConfirmation,
+    send,
+    stop,
+    reset,
+    clearPendingConfirmation,
+  };
 }

@@ -61,6 +61,8 @@ export interface Citation {
   published_at: string | null;
   source_url: string | null;
   snippet: string | null;
+  /** 引用域：PUBLIC=公共知识库，PERSONAL=我的知识库（C-UI-CITATION-SCOPE@1） */
+  scope?: "PUBLIC" | "PERSONAL";
 }
 
 /** GET /quotas/me 响应（C-QUOTA-SVC@1 quota_summary） */

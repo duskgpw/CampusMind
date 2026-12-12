@@ -1,7 +1,7 @@
-"""AI 调用流水管理端点（API_SPECIFICATION.md §7.4；C-ROUTER-WIRING@1: admin_usage_router）。
+"""AI 调用流水与用量统计端点（API_SPECIFICATION.md §7.4；C-ROUTER-WIRING@1: admin_usage_router）。
 
 流水表本身不含任何对话正文，可安全分页展示全部字段。
-GET /admin/ai-usage/stats 为 P1（用量统计看板），本轮不实现。
+`GET /admin/ai-usage/stats` 见 C-API-USAGE-STATS@1，仅 ADMIN，只读不 commit。
 """
 
 import uuid as uuid_module
@@ -15,7 +15,8 @@ from app.common.exceptions import BadRequestError
 from app.core.database import get_db
 from app.common.schemas import Envelope, PageData
 from app.models import AiUsageLog, User
-from app.modules.quotas.schemas import UsageLogOut
+from app.modules.quotas.schemas import UsageLogOut, UsageStatsOut
+from app.modules.quotas.usage_service import UsageStatsService
 
 admin_usage_router = APIRouter(prefix="/api/v1/admin/ai-usage", tags=["admin-ai-usage"])
 
@@ -71,3 +72,23 @@ async def list_usage_logs(
         page_size=page_size,
     )
     return Envelope(data=data, request_id=getattr(request.state, "request_id", None))
+
+
+@admin_usage_router.get("/stats", response_model=Envelope[UsageStatsOut])
+async def get_usage_stats(
+    request: Request,
+    days: int = Query(default=7, description="统计窗口天数，取值 1..90"),
+    session: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_user),
+    _guard: None = Depends(require_roles("ADMIN")),
+) -> Envelope:
+    # 手工校验而非 Query(ge/le)，以便越界返回 BAD_REQUEST（400）而非 VALIDATION_ERROR
+    if not 1 <= days <= 90:
+        raise BadRequestError("days 取值需在 1..90 之间")
+    stats = await UsageStatsService(session).build_stats(
+        tenant_id=admin.tenant_id, days=days
+    )
+    return Envelope(
+        data=UsageStatsOut.model_validate(stats),
+        request_id=getattr(request.state, "request_id", None),
+    )

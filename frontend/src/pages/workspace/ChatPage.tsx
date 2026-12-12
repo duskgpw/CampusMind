@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bot,
   BookOpen,
+  CheckCircle2,
   Loader2,
   Menu,
   MessageSquarePlus,
@@ -16,6 +17,8 @@ import {
 } from 'lucide-react';
 import { ApiError, getErrorMessage } from '@/api/client';
 import * as chatApi from '@/api/chat';
+import type { TaskResultOut } from '@/api/personal';
+import type { SSEConfirmationRequired } from '@/api/sse';
 import { useSSEChat } from '@/hooks/useSSEChat';
 import { useTenantConfig } from '@/hooks/useTenantConfig';
 import { Badge } from '@/components/ui/badge';
@@ -40,6 +43,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { CitationCard } from '@/components/shared/CitationCard';
+import { ConfirmationCard } from '@/components/shared/ConfirmationCard';
 import { QuotaBadge } from '@/components/shared/QuotaBadge';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { cn } from '@/lib/utils';
@@ -132,7 +136,16 @@ export default function ChatPage() {
   const { data: quota } = useQuery({ queryKey: ['my-quota'], queryFn: chatApi.getMyQuota });
 
   // SSE 流状态机
-  const { phase, streaming, send, stop, reset } = useSSEChat();
+  const {
+    phase,
+    streaming,
+    toolCalls,
+    pendingConfirmation,
+    send,
+    stop,
+    reset,
+    clearPendingConfirmation,
+  } = useSSEChat();
   const sendingRef = useRef(false);
 
   // 本地过渡态
@@ -140,7 +153,13 @@ export default function ChatPage() {
   const [localErrors, setLocalErrors] = useState<{ id: string; code: string; message: string }[]>(
     [],
   );
-  const [input, setInput] = useState('');
+  // REQ-UI-CONFIRM-06：?prompt= 仅预填输入框，不自动发送
+  const [input, setInput] = useState(() => searchParams.get('prompt') ?? '');
+
+  /** 已执行的确认结果摘要（卡片确认后确认态被清理，摘要留在消息流中） */
+  const [executedConfirmations, setExecutedConfirmations] = useState<
+    { taskId: string; label: string; summary: string[]; message: string | null }[]
+  >([]);
 
   // C-CHAT-SSE@1 第 7 条:URL 上下文参数
   const [guideContextId] = useState<string | null>(() =>
@@ -176,10 +195,29 @@ export default function ChatPage() {
 
   const clearTransient = useCallback(() => {
     reset();
+    // 切换/新建会话时丢弃未操作的确认卡片，避免误确认其它会话的任务
+    clearPendingConfirmation();
     setPendingUser(null);
     setLocalErrors([]);
     setMobileListOpen(false);
-  }, [reset]);
+  }, [reset, clearPendingConfirmation]);
+
+  const handleCardConfirmed = (confirmation: SSEConfirmationRequired, result: TaskResultOut) => {
+    const payload = result.result_payload ?? {};
+    const summary: string[] = [];
+    if (payload.order_no != null) summary.push(`订单号：${String(payload.order_no)}`);
+    if (payload.recipient_count != null) summary.push(`通知人数：${String(payload.recipient_count)}`);
+    setExecutedConfirmations((prev) => [
+      ...prev,
+      {
+        taskId: confirmation.task_id,
+        label: confirmation.title || confirmation.action_type,
+        summary,
+        message: result.message ?? null,
+      },
+    ]);
+    clearPendingConfirmation();
+  };
 
   const selectConversation = (id: string) => {
     if (id === activeId) {
@@ -561,6 +599,36 @@ export default function ChatPage() {
     );
   };
 
+  const renderToolCalls = () => {
+    if (toolCalls.length === 0) return null;
+    return (
+      <div className="max-w-[95%] rounded-xl border bg-muted/30 px-3 py-2 text-xs text-muted-foreground md:max-w-[85%]">
+        <p className="font-medium">工具调用</p>
+        <ul className="mt-1 space-y-1">
+          {toolCalls.map((t, i) => (
+            <li key={`${t.tool_name}-${t.phase}-${i}`} className="flex min-w-0 items-center gap-1.5">
+              {t.phase === 'start' ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-primary" />
+              ) : t.ok === false ? (
+                <AlertTriangle className="h-3 w-3 shrink-0 text-destructive" />
+              ) : (
+                <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" />
+              )}
+              <span className="truncate font-medium text-foreground/80">{t.tool_name}</span>
+              {t.summary && <span className="truncate">{t.summary}</span>}
+              <Badge
+                variant="outline"
+                className="ml-auto h-4 shrink-0 px-1.5 text-[10px] font-normal"
+              >
+                {t.phase === 'start' ? '执行中' : t.ok === false ? '失败' : '完成'}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+
   const renderMessages = () => (
     <>
       {messages.map((m) =>
@@ -579,6 +647,38 @@ export default function ChatPage() {
         </div>
       ))}
       {pendingUser && <UserBubble content={pendingUser} />}
+      {renderToolCalls()}
+      {executedConfirmations.map((e) => (
+        <div
+          key={e.taskId}
+          className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <div className="min-w-0">
+            <p className="font-medium text-emerald-700 dark:text-emerald-400">
+              已执行 · {e.label}
+            </p>
+            {e.summary.length > 0 && (
+              <p className="text-xs text-emerald-700/90 dark:text-emerald-400/90">
+                {e.summary.join(' · ')}
+              </p>
+            )}
+            {e.message && <p className="text-xs text-muted-foreground">{e.message}</p>}
+          </div>
+        </div>
+      ))}
+      {pendingConfirmation && (
+        <ConfirmationCard
+          key={pendingConfirmation.task_id}
+          taskId={pendingConfirmation.task_id}
+          actionType={pendingConfirmation.action_type}
+          title={pendingConfirmation.title}
+          preview={pendingConfirmation.preview}
+          nonce={pendingConfirmation.nonce}
+          onConfirmed={(result) => handleCardConfirmed(pendingConfirmation, result)}
+          onCancel={clearPendingConfirmation}
+        />
+      )}
       {renderStreamingBubble()}
       {detailLoading && (
         <div className="flex justify-center py-8">
@@ -590,7 +690,12 @@ export default function ChatPage() {
 
   const showWelcome =
     !activeId ||
-    (!detailLoading && messages.length === 0 && phase !== 'streaming' && !pendingUser);
+    (!detailLoading &&
+      messages.length === 0 &&
+      phase !== 'streaming' &&
+      !pendingUser &&
+      !pendingConfirmation &&
+      executedConfirmations.length === 0);
 
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-background">

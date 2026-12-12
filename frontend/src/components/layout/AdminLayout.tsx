@@ -2,16 +2,18 @@ import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  BookOpen,
   Bot,
+  ChartColumn,
   ClipboardList,
   Cpu,
   Library,
   LogOut,
   Megaphone,
   Menu,
+  RotateCcw,
   ScrollText,
   Users,
-  BookOpen,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { ThemeMenu } from '@/components/layout/WorkspaceLayout';
@@ -29,6 +31,8 @@ const ADMIN_NAV_ITEMS = [
   { to: '/admin/models', label: '模型与配额', icon: Cpu },
   { to: '/admin/agents', label: 'Agent 管理', icon: Bot },
   { to: '/admin/audit', label: '审计日志', icon: ScrollText },
+  { to: '/admin/demo-reset', label: '演示重置', icon: RotateCcw },
+  { to: '/admin/ai-usage', label: 'AI 用量', icon: ChartColumn },
 ];
 
 function navLinkClass(isActive: boolean): string {
