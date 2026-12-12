@@ -1,0 +1,57 @@
+# V1.1 运行库迁移与接口冒烟（2026-12-12）
+
+- 运行库：`campusmind`（campusmind-api 容器 DATABASE_URL 指向）
+- 隔离验证库：`campusmind_v11_mig`（P0-06/P0-07 迁移往返使用，未受影响）
+- 授权：负责人明确要求「提交 P0-07 后、启动 P0-08 前」升级运行库并冒烟
+
+## 一、迁移（真实输出与退出码）
+
+```
+docker exec -e DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind \
+  campusmind-api alembic upgrade head
+INFO  Running upgrade 0002 -> 0003, v1.1 personal workspace + agent execution records + agent column extensions
+INFO  Running upgrade 0003 -> 0004, v1.1 campus_sim base tables + personal_profiles.class_id FK + business entities
+INFO  Running upgrade 0004 -> 0005, agent_execution_records.action_type 扩至 VARCHAR(64)
+MIGRATE_EXIT = 0
+```
+
+- 迁移后运行库为 `head (0005)`；`agent_execution_records.action_type` = `character varying(64)`。
+- 未执行 downgrade（运行库不做回退演练；回退演练仅在隔离库完成，38→19→38）。
+
+## 二、演示数据种子（幂等命令，真实输出）
+
+```
+docker exec -e DATABASE_URL=...campusmind campusmind-api python -m app.cli seed-v11-demo
+[seed-v11-demo] 租户 ynufe force=False 完成：users=8，students=5，teachers=3，profiles=8，
+classes=2，courses=6，enrollments=20，grades=20，exams=3，assignments=2，submissions=5，
+schedules=9，agents=6
+SEED_EXIT = 0
+```
+
+## 三、接口冒烟（重启 api 加载新代码后，`SMOKE_EXIT = 0`）
+
+```
+health 200 {"status":"healthy","db":"up","redis":"up"}
+login student1@ynufe.edu.cn 200
+login teacher1@ynufe.edu.cn 200
+GET /api/v1/student/schedule        200 items/total= 4
+GET /api/v1/student/exams           200 items/total= 2
+GET /api/v1/student/grades          200 items/total= 4
+GET /api/v1/personal/notifications  200 items/total= 0
+GET /api/v1/teacher/schedule        200 items/total= 2
+GET /api/v1/teacher/classes         200 items/total= 1
+GET /api/v1/personal/notifications  200 items/total= 0
+{"failures": []}
+```
+
+- 演示账号：`student1@ynufe.edu.cn` / `teacher1@ynufe.edu.cn`，密码 `Demo@12345`（`V11_DEMO_PASSWORD` 默认值）。
+- 冒烟脚本为一次性文件，执行后已删除，未进入仓库。
+
+## 四、未验证项（如实标注）
+
+| 项 | 状态 |
+|---|---|
+| 对话 SSE 真实链路（tool_call / confirmation_required 实帧） | 未执行（需外部模型凭据；本轮仅验证结构级 235 项测试与只读接口） |
+| `POST /student/study-plans/confirm` 等写端点运行库闭环 | 未在运行库执行（避免污染演示数据；闭环已在 `campusmind_test` 由 20 个 P0-07 用例覆盖） |
+| `/admin/demo-env/reset` 运行库调用 | 未执行（会重建演示数据；函数级幂等已在测试库验证） |
+| 前端页面联调 | 待 `V11-P0-08` |
