@@ -28,10 +28,29 @@ export interface SSEError {
   message: string;
 }
 
+/** tool_call 帧（V1.1 可选帧，C-SSE-FRAMES@1；start 帧可能不含 ok/summary） */
+export interface SSEToolCall {
+  phase: 'start' | 'end';
+  tool_name: string;
+  ok?: boolean;
+  summary?: string;
+}
+
+/** confirmation_required 帧：nonce 仅用于前端展示与回传，不构成服务端授权依据（REQ-SSE-03） */
+export interface SSEConfirmationRequired {
+  task_id: string;
+  action_type: string;
+  nonce: string;
+  title?: string;
+  preview?: string;
+}
+
 export interface SSEHandlers {
   onMeta?: (data: SSEMeta) => void;
   onCitations?: (citations: Citation[]) => void;
   onDelta?: (content: string) => void;
+  onToolCall?: (data: SSEToolCall) => void;
+  onConfirmationRequired?: (data: SSEConfirmationRequired) => void;
   onDone?: (data: SSEDone) => void;
   onError?: (data: SSEError) => void;
 }
@@ -113,6 +132,13 @@ export async function streamSSE(
         break;
       case 'delta':
         handlers.onDelta?.((data as { content?: string }).content ?? '');
+        break;
+      // V1.1 可选帧：未传 handler 时静默忽略，连接与后续 done 不受影响（REQ-SSE-02）
+      case 'tool_call':
+        handlers.onToolCall?.(data as SSEToolCall);
+        break;
+      case 'confirmation_required':
+        handlers.onConfirmationRequired?.(data as SSEConfirmationRequired);
         break;
       case 'done':
         handlers.onDone?.(data as SSEDone);

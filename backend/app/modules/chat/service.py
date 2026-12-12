@@ -366,15 +366,16 @@ async def _run_chat_pipeline(
     plan = await orchestrator.resolve_plan(intent, payload.content)
 
     stage = "retrieving_knowledge" if intent.intent_type in RETRIEVAL_INTENTS else "generating"
-    yield StreamEvent(
-        event="meta",
-        data={
-            "user_message_id": str(user_message.id),
-            "intent_type": intent.intent_type,
-            "stage": stage,
-            "agents": plan.agents,
-        },
-    )
+    meta_data = {
+        "user_message_id": str(user_message.id),
+        "intent_type": intent.intent_type,
+        "stage": stage,
+        "agents": plan.agents,
+    }
+    # route_source 为可选字段：仅确定性规则路由时出现，缺省不出现以保持 5 帧结构向后兼容
+    if intent.route_source:
+        meta_data["route_source"] = intent.route_source
+    yield StreamEvent(event="meta", data=meta_data)
 
     # 内置工具在意图路由后、模型生成前执行（C-CHAT-SSE@1 决策 5）
     tool_results = run_builtin_tools(payload.content)
@@ -382,7 +383,7 @@ async def _run_chat_pipeline(
     citations: list[dict] = []
     finished: dict = {}
     parts: list[str] = []
-    async for event in orchestrator.execute(
+    async for event in orchestrator.execute_v11(
         plan,
         intent=intent,
         content=payload.content,
@@ -398,6 +399,9 @@ async def _run_chat_pipeline(
             yield event
         elif event.event == "finished":
             finished = event.data
+        elif event.event in ("tool_call", "confirmation_required"):
+            # 工具调用与确认帧必须穿透到 SSE 层（C-SSE-FRAMES@1），且不参与 parts/citations 持久化
+            yield event
 
     assistant_message = Message(
         conversation_id=conversation.id,
@@ -482,6 +486,10 @@ async def stream_chat_message(
                 state["finished"] = event.data
             elif event.event == "meta":
                 state["intent_type"] = event.data.get("intent_type")
+            elif event.event in ("tool_call", "confirmation_required"):
+                # C-SSE-FRAMES@1：V1.1 可选帧仅透传给客户端，不进入 parts/citations/finished，
+                # 持久化语义与 5 帧结构保持不变
+                pass
             yield _format_sse(event.event, event.data)
     except asyncio.CancelledError:
         # 客户端中途断开（C-CHAT-SSE@1 决策 4）：终止上游流、持久化已生成部分内容，

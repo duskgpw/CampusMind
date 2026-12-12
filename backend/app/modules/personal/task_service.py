@@ -225,17 +225,23 @@ class TaskDetailOut(TaskOut):
 
 
 class TaskResultOut(BaseModel):
-    """confirm 响应（执行器落地后填充 result_payload 与真实单号）。"""
+    """confirm 响应（执行器落地后填充 result_payload 与真实单号）。
+
+    ``verification``/``needs_reconciliation`` 为 V1.1 执行器可选的透出字段：
+    既有字段保持不变，未提供时缺省为空。
+    """
 
     task_id: uuid.UUID
     status: str
     result_payload: dict | None = None
     duplicate: bool = False
     message: str | None = None
+    verification: dict | None = None
+    needs_reconciliation: bool | None = None
 
 
 class ConfirmExecutor(Protocol):
-    """V11-P0-06 注入的确认执行器协议：同一事务内写业务表 + 回查 + 状态流转。"""
+    """V11-P0-06 注入的确认执行器协议：独立事务内完成行锁 + ①~⑥ + 业务写入 + 回查。"""
 
     async def __call__(
         self,
@@ -243,6 +249,8 @@ class ConfirmExecutor(Protocol):
         task: PersonalTask,
         *,
         overrides: dict[str, Any] | None,
+        confirmation_nonce: str | None = None,
+        expected_action_type: str | None = None,
     ) -> TaskResultOut: ...
 
 
@@ -577,7 +585,15 @@ class PersonalTaskService:
         overrides: dict[str, Any] | None = None,
         expected_action_type: str | None = None,
     ) -> TaskResultOut:
-        """§2.5 六步链中本模块负责的守卫步骤（①状态②、③动作登记、④端点 action、⑤nonce）。"""
+        """注入执行器后只做归属前置并委派；未注入时沿用本模块守卫并返回 400（REQ-TX-04）。"""
+        if self.confirm_executor is not None:
+            return await self._confirm_via_executor(
+                task_id,
+                confirmation_nonce=confirmation_nonce,
+                overrides=overrides,
+                expected_action_type=expected_action_type,
+            )
+
         task = await self._get_owned(task_id, for_update=True)
         try:
             return await self._confirm_locked(
@@ -589,6 +605,34 @@ class PersonalTaskService:
         except Exception:
             await self._rollback()
             raise
+
+    async def _confirm_via_executor(
+        self,
+        task_id: uuid.UUID,
+        *,
+        confirmation_nonce: str,
+        overrides: dict[str, Any] | None,
+        expected_action_type: str | None,
+    ) -> TaskResultOut:
+        """轻量归属前置（普通 SELECT，无行锁）后把 ①~⑥ 交给执行器（REQ-TX-05）。
+
+        请求 ``get_db`` session 若持 ``FOR UPDATE``，执行器的独立 ``SessionLocal``
+        事务会与请求会话互等；行锁只能由执行器持有。
+        """
+        task = await self._get_owned(task_id)
+        assert self.confirm_executor is not None
+        result = await self.confirm_executor(
+            self.session,
+            task,
+            overrides=overrides,
+            confirmation_nonce=confirmation_nonce,
+            expected_action_type=expected_action_type,
+        )
+        if result.needs_reconciliation is None:
+            payload = result.result_payload or {}
+            if "needs_reconciliation" in payload:
+                result.needs_reconciliation = bool(payload["needs_reconciliation"])
+        return result
 
     async def _confirm_locked(
         self,

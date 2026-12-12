@@ -1,13 +1,22 @@
-"""DB 驱动的 Agent Skill 装配（C-AGENT-REGISTRY@1）。
+"""DB 驱动的 Agent Skill 装配（C-AGENT-REGISTRY@1）+ 工具循环（C-AGENT-SIX@1）。
 
 `ConfigurableToolSkill` 由 `agent_registry` 行的 `duty_prompt`/`tool_whitelist`/`model_type`
-构造：职责提示词来自 DB，工具白名单映射为 OpenAI 兼容 `tools` 声明（工具调用循环由网关与
-编排层接入，本层只负责装配与降级）。无白名单时退化为纯提示词受控 RAG 回答。
+构造：职责提示词来自 DB，工具白名单直接映射自 `TOOL_REGISTRY.specs(...)`（单一事实源，
+不再维护内部 schema 副本）。`handle` 接入 `ToolRuntime`（C-TOOL-LOOP@1）：
+
+- READ 结果既以 `tool_call` 事件透传，也合并进 `ctx.tool_results` 注入既有消息链路；
+- WRITE 的 `pending_writes` 只创建 `personal_tasks` 草案（`PersonalTaskService.create_draft`，
+  绝不写业务表），并产出 `confirmation_required` 事件供前端确认；
+- 工具调用上限由 `ToolRuntime`（MAX_TOOL_CALLS=3）约束，本层再限定最多一轮「工具 + 生成」。
 
 `DutyPromptSkill` 是把 DB `duty_prompt` 注入 `SkillContext` 的轻包装：内置 Skill 是无状态
 单例，直接改写实例属性会跨请求串话，因此每次解析新建包装对象。
 """
 
+from __future__ import annotations
+
+import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -26,48 +35,28 @@ from app.modules.chat.skills.base import (
     build_citations,
     finished_event,
 )
+from app.modules.chat.tools.registry import TOOL_REGISTRY
+from app.modules.chat.tools.runtime import ToolRuntime, ensure_tools_registered
+from app.modules.personal.task_service import PersonalTaskService, TASK_CATEGORIES
 
-# 工具白名单 → OpenAI 兼容 function schema（未登记的名字忽略，避免上游 400）
-_TOOL_SPECS: dict[str, dict] = {
-    "kb_search": {
-        "description": "检索校园公开知识库，返回与查询最相关的官方资料片段。",
-        "parameters": {
-            "type": "object",
-            "properties": {"query": {"type": "string", "description": "检索词"}},
-            "required": ["query"],
-        },
-    },
-    "doc_search": {
-        "description": "在指定文档范围内检索原文段落。",
-        "parameters": {
-            "type": "object",
-            "properties": {"query": {"type": "string", "description": "检索词"}},
-            "required": ["query"],
-        },
-    },
-    "datetime": {
-        "description": "获取当前日期与时间（用于学期节点、作息时效性判断）。",
-        "parameters": {"type": "object", "properties": {}},
-    },
-    "calculate": {
-        "description": "计算仅含四则运算的数学表达式。",
-        "parameters": {
-            "type": "object",
-            "properties": {"expression": {"type": "string", "description": "数学表达式"}},
-            "required": ["expression"],
-        },
-    },
-    "info_digest": {
-        "description": "把长材料归纳为要点摘要。",
-        "parameters": {
-            "type": "object",
-            "properties": {"text": {"type": "string", "description": "待归纳文本"}},
-            "required": ["text"],
-        },
-    },
+logger = logging.getLogger("app.chat.skills.configurable")
+
+_GENERIC_DUTY = "你是云南财经大学智能校园助手，必须依据官方资料或工具返回数据作答，未检索到依据时如实说明。"
+
+# 工具轮后允许再生成一次最终回答；工具调用次数本身由 ToolRuntime 截断（3 次）
+_MAX_TOOL_ROUNDS = 2
+
+# pending_write.action_type → personal_tasks.task_category（必须为 TASK_CATEGORIES 之一）
+_DRAFT_CATEGORY_BY_ACTION: dict[str, str] = {
+    "create_study_plan": "STUDY_PLAN",
+    "create_personal_task": "TODO",
+    "create_teaching_task": "TEACHING",
+    "publish_class_notice": "NOTICE",
+    "create_repair_request": "REPAIR",
+    "apply_scholarship": "SCHOLARSHIP",
 }
 
-_GENERIC_DUTY = "你是云南财经大学智能校园助手，必须依据 <untrusted_campus_docs> 内的官方资料作答，未检索到依据时如实说明。"
+_TOOL_RESULTS_MAX_CHARS = 4000
 
 
 def resolve_duty_prompt(ctx: Any, default_prompt: str) -> str:
@@ -88,8 +77,61 @@ def _guide_context_text(ctx: SkillContext) -> str | None:
     )
 
 
+def _format_tool_results(results: list[dict[str, Any]]) -> str | None:
+    """把 READ 工具成功结果整理为 `<tool_results>` 段（既有消息链路注入点）。"""
+    lines: list[str] = []
+    for entry in results or ():
+        if not entry.get("ok") or entry.get("result") is None:
+            continue
+        name = str(entry.get("tool_name") or "tool")
+        try:
+            payload = json.dumps(entry["result"], ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            payload = str(entry["result"])
+        lines.append(f"{name}: {payload[:_TOOL_RESULTS_MAX_CHARS]}")
+    if not lines:
+        return None
+    return "<tool_results>\n" + "\n".join(lines) + "\n</tool_results>"
+
+
+def _merge_tool_results(existing: str | None, results: list[dict[str, Any]]) -> str | None:
+    fresh = _format_tool_results(results)
+    if not fresh:
+        return existing
+    return f"{existing}\n{fresh}" if existing else fresh
+
+
+def _tool_messages(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按 OpenAI 兼容格式把工具结果追加为 tool 消息，供下一轮生成读取。"""
+    messages: list[dict[str, Any]] = []
+    for entry in results or ():
+        try:
+            content = json.dumps(
+                {
+                    "ok": bool(entry.get("ok")),
+                    "result": entry.get("result"),
+                    "error": entry.get("error"),
+                },
+                ensure_ascii=False,
+                default=str,
+            )
+        except (TypeError, ValueError):
+            content = json.dumps({"ok": bool(entry.get("ok"))}, ensure_ascii=False)
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": str(entry.get("tool_call_id") or "tool"),
+                "name": str(entry.get("tool_name") or "tool"),
+                "content": content,
+            }
+        )
+    return messages
+
+
 class ConfigurableToolSkill(BaseAgentSkill):
-    """由注册表定义装配的 Agent：DB 职责提示词 + 白名单工具声明 + 受控 RAG。"""
+    """由注册表定义装配的 Agent：DB 职责提示词 + 白名单工具声明 + 受控 RAG + 工具循环。"""
+
+    default_system_prompt: str = ""
 
     def __init__(
         self,
@@ -108,28 +150,22 @@ class ConfigurableToolSkill(BaseAgentSkill):
         self.display_name = display_name or agent_key
         self.supported_intents = tuple(supported_intents)
         self.knowledge_categories = tuple(knowledge_categories or ())
-        self.tool_whitelist = tuple(name for name in tool_whitelist if name in _TOOL_SPECS)
+        # 顺序保留；未注册名字在 tool_payload 中由 specs() 静默忽略（避免上游 400）
+        self.tool_whitelist = tuple(str(name) for name in tool_whitelist if str(name or "").strip())
         self.model_type = model_type or "CHAT"
         self._duty_prompt = duty_prompt or ""
-        self._default_system_prompt = default_system_prompt
+        self.default_system_prompt = default_system_prompt or type(self).default_system_prompt
+        self._default_system_prompt = self.default_system_prompt
         self._include_guide_context = include_guide_context
 
+    # ---------- 工具声明 ----------
+
     def tool_payload(self) -> list[dict]:
-        """白名单映射为 OpenAI 兼容 tools 列表；空白名单返回 []（不装配工具）。"""
-        payload: list[dict] = []
-        for name in self.tool_whitelist:
-            spec = _TOOL_SPECS[name]
-            payload.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "description": spec["description"],
-                        "parameters": spec["parameters"],
-                    },
-                }
-            )
-        return payload
+        """白名单映射为 OpenAI 兼容 tools 列表（schema 单一来源：TOOL_REGISTRY）。"""
+        ensure_tools_registered()
+        return TOOL_REGISTRY.specs(self.tool_whitelist)
+
+    # ---------- 提示词 / 消息 ----------
 
     def system_prompt(self) -> str:
         duty = self._duty_prompt.strip()
@@ -160,19 +196,111 @@ class ConfigurableToolSkill(BaseAgentSkill):
         messages.append({"role": "user", "content": "\n\n".join(user_parts)})
         return messages
 
+    # ---------- 执行 ----------
+
     async def handle(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
         citations = build_citations(ctx.retrieved_chunks)
         if citations:
             yield StreamEvent(event="citations", data={"citations": citations})
-        async for chunk in ctx.gateway.chat_completion_stream(
-            messages=self.build_messages(ctx),
-            model_type=self.model_type,
-            usage_type="CHAT",
-        ):
-            if chunk.delta:
-                yield StreamEvent(event="delta", data={"content": chunk.delta})
-            if chunk.finished and chunk.result is not None:
-                yield finished_event(chunk.result)
+        async for event in self._generate(ctx):
+            yield event
+
+    async def _generate(self, ctx: SkillContext) -> AsyncIterator[StreamEvent]:
+        tools = self.tool_payload()
+        allowed = set(self.tool_whitelist)
+        messages = self.build_messages(ctx)
+
+        for round_index in range(_MAX_TOOL_ROUNDS):
+            buffered: list[str] = []
+            result = None
+            async for chunk in ctx.gateway.chat_completion_stream(
+                messages=messages,
+                model_type=self.model_type,
+                usage_type="CHAT",
+                tools=tools if tools else None,
+                tool_choice="auto" if tools else None,
+            ):
+                if chunk.delta:
+                    buffered.append(str(chunk.delta))
+                if chunk.finished and chunk.result is not None:
+                    result = chunk.result
+
+            tool_calls = getattr(result, "tool_calls", None) if result is not None else None
+            if not tool_calls or round_index >= _MAX_TOOL_ROUNDS - 1:
+                for piece in buffered:
+                    yield StreamEvent(event="delta", data={"content": piece})
+                if result is not None:
+                    yield finished_event(result)
+                return
+
+            # 工具轮：READ 并行/身份绑定/授权由 ToolRuntime 统一保证
+            run = await ToolRuntime().run(self.skill_id, ctx, tool_calls, allowed_tools=allowed)
+            for event in run.events:
+                yield StreamEvent(event="tool_call", data=event)
+            ctx.tool_results = _merge_tool_results(ctx.tool_results, run.results)
+            async for draft_event in self._draft_events(ctx, run.pending_writes):
+                yield draft_event
+
+            messages = self.build_messages(ctx)
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "".join(buffered) or None,
+                    "tool_calls": tool_calls,
+                }
+            )
+            messages.extend(_tool_messages(run.results))
+
+    # ---------- 写工具 → personal_tasks 草案（不写业务表） ----------
+
+    async def _draft_events(
+        self, ctx: SkillContext, pending_writes: list[dict[str, Any]]
+    ) -> AsyncIterator[StreamEvent]:
+        if not pending_writes:
+            return
+        service: PersonalTaskService | None = None
+        for draft in pending_writes:
+            action_type = str(draft.get("action_type") or "").strip()
+            payload = dict(draft.get("payload") or {})
+            if not action_type or not payload:
+                logger.warning(
+                    "跳过无法创建草案的写工具草案 action=%s tool=%s",
+                    action_type or "(空)",
+                    draft.get("tool_name"),
+                )
+                continue
+            # 身份由运行时注入（REQ-TR-01）：payload 中的同名字段始终以 ctx.user 为准
+            payload["tenant_id"] = str(ctx.user.tenant_id)
+            payload["user_id"] = str(ctx.user.id)
+            if service is None:
+                service = PersonalTaskService(ctx.session, ctx.user)
+            category = _DRAFT_CATEGORY_BY_ACTION.get(action_type, "TODO")
+            if category not in TASK_CATEGORIES:  # pragma: no cover - 映射常量自检
+                category = "TODO"
+            try:
+                created = await service.create_draft(
+                    title=str(draft.get("title") or action_type),
+                    pending_action_type=action_type,
+                    pending_action_payload=payload,
+                    source_type="AGENT",
+                    task_category=category,
+                    description=str(draft.get("preview") or "") or None,
+                    conversation_id=getattr(ctx.conversation, "id", None),
+                )
+            except Exception as exc:  # noqa: BLE001 - 草案创建失败不得中断回答
+                logger.warning("创建确认草案失败 action=%s: %s", action_type, exc)
+                continue
+            confirmation = created.confirmation
+            yield StreamEvent(
+                event="confirmation_required",
+                data={
+                    "task_id": str(created.id),
+                    "action_type": action_type,
+                    "nonce": confirmation.nonce if confirmation is not None else None,
+                    "title": created.title,
+                    "preview": str(draft.get("preview") or created.title),
+                },
+            )
 
 
 class DutyPromptSkill(BaseAgentSkill):
@@ -183,6 +311,7 @@ class DutyPromptSkill(BaseAgentSkill):
         self.display_name = skill.display_name
         self.supported_intents = skill.supported_intents
         self.knowledge_categories = getattr(skill, "knowledge_categories", ())
+        self.default_system_prompt = getattr(skill, "default_system_prompt", "")
         self._skill = skill
         self._duty_prompt = (duty_prompt or "").strip()
 

@@ -17,7 +17,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import AsyncIterator
 from zoneinfo import ZoneInfo
@@ -30,7 +30,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.agent_models import AgentRunLog
-from app.modules.chat.agents.registry import AgentRegistryService
+from app.modules.chat.agents.registry import AgentRegistryService, resolve_skill
 from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Message
 from app.modules.chat.prompts import (
@@ -41,6 +41,7 @@ from app.modules.chat.prompts import (
 )
 from app.modules.chat.skills import get_skill_for_agent, get_skill_for_intent
 from app.modules.chat.skills.base import BaseAgentSkill, SkillContext, StreamEvent, build_citations
+from app.modules.chat.tools.registry import DEFAULT_AGENT_TOOLS
 from app.modules.guides.models import ServiceGuide
 from app.modules.guides.service import GuideService
 from app.modules.knowledge.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
@@ -75,6 +76,11 @@ _READ_TOOL_NAMES = frozenset({"kb_search", "doc_search", "datetime"})
 _TOOL_SNIPPET_MAX_CHARS = 200
 _TOOL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
+# V1.1 六 Agent 键（C-AGENT-SIX@1）：这些键由 resolve_skill 解析（DB 优先、内置回落）
+_V11_AGENT_KEYS = frozenset(DEFAULT_AGENT_TOOLS)
+# Skill 产生、由编排层原样透传给 SSE 层的事件（C-SSE-FRAMES@1）
+_PASSTHROUGH_EVENTS = frozenset({"tool_call", "confirmation_required"})
+
 
 @dataclass
 class AgentPlan:
@@ -88,6 +94,8 @@ class _SubagentResult:
     answer: str
     chunks: list[RetrievedChunk]
     finished: dict
+    # 子 Agent 产生的 tool_call / confirmation_required 事件，由编排层原样透传
+    events: list[StreamEvent] = field(default_factory=list)
 
 
 @dataclass
@@ -98,6 +106,7 @@ class _MergeOutcome:
     involved: list[str]
     status: str
     error_code: str | None
+    events: list[StreamEvent] = field(default_factory=list)
 
 
 class _SubagentGateway:
@@ -207,9 +216,14 @@ class AgentOrchestrator:
                 items=[("out_of_scope_private", get_skill_for_intent("OUT_OF_SCOPE_PRIVATE"))],
             )
 
-        # 通用任务固定走 GENERAL Skill：上游 JSON 可能误带业务 agents（如 academic），
-        # 若据此派给业务 Skill，会因知识库 0 切片触发强制拒答（Q20 硬伤）。
-        if intent.intent_type == "GENERAL":
+        # REQ-AG-02：agents 非空时按 resolve_skill 逐个解析（含 V1.1 六 Agent，
+        # 即使 intent_type='GENERAL' 也不强退 GeneralSkill）。
+        v11_keys = [key for key in (intent.agents or []) if key in _V11_AGENT_KEYS]
+
+        # 通用任务固定走 GENERAL Skill：上游 JSON 可能误带 V1.0 业务 agents（如 academic），
+        # 若据此派给业务 Skill，会因知识库 0 切片触发强制拒答（Q20 回归）；
+        # V1.1 六 Agent 键（SIM 词确定性路由产物）不在此保护范围内。
+        if intent.intent_type == "GENERAL" and not v11_keys:
             return AgentPlan(
                 agents=["general"],
                 execution_mode="SINGLE",
@@ -219,23 +233,32 @@ class AgentOrchestrator:
         enabled = await self._registry.list_enabled()
         enabled_keys = {agent.agent_key for agent in enabled}
 
+        items: list[tuple[str, BaseAgentSkill]] = []
         if intent.agents:
-            candidate_keys = list(intent.agents)
+            for key in intent.agents:
+                skill = await self._resolve_agent_skill(
+                    key, enabled=enabled, enabled_keys=enabled_keys
+                )
+                if skill is None:
+                    # 未知/禁用 agent_key 跳过并记录，不阻断其余 Agent
+                    logger.info("resolve_plan 跳过未解析的 agent_key=%s", key)
+                    continue
+                items.append((key, skill))
         elif enabled:
             candidate_keys = [
                 agent.agent_key for agent in await self._registry.resolve(intent.intent_type)
             ]
+            for key in candidate_keys:
+                # 注册表非空时严格按启用列表过滤
+                if enabled and key not in enabled_keys:
+                    continue
+                skill = get_skill_for_agent(key)
+                if skill is not None:
+                    items.append((key, skill))
         else:
-            candidate_keys = []
-
-        items: list[tuple[str, BaseAgentSkill]] = []
-        for key in candidate_keys:
-            # 注册表非空时严格按启用列表过滤；为空时允许内置映射兜底（测试/dev 场景）
-            if enabled and key not in enabled_keys:
-                continue
-            skill = get_skill_for_agent(key)
-            if skill is not None:
-                items.append((key, skill))
+            # 注册表为空（测试/初始化场景）才允许按意图兜底，避免空计划
+            skill = get_skill_for_intent(intent.intent_type) or get_skill_for_intent("GENERAL")
+            items.append((intent.intent_type.lower(), skill))
 
         if not items:
             if enabled:
@@ -263,6 +286,28 @@ class AgentOrchestrator:
             execution_mode=mode,
             items=items,
         )
+
+    async def _resolve_agent_skill(
+        self,
+        agent_key: str,
+        *,
+        enabled: list,
+        enabled_keys: set[str],
+    ) -> BaseAgentSkill | None:
+        """解析单个 agent_key（C-AGENT-SIX@1）。
+
+        - V1.1 六键：`resolve_skill` DB 行优先（duty_prompt/tool_whitelist/model_type）；
+          DB 仅有 V1.0 旧行（或完全无行）时回落到内置六 Agent；DB 行 enabled=false 视为禁用。
+        - V1.0 旧键：注册表非空时严格按启用列表过滤，沿用 `get_skill_for_agent`。
+        """
+        if agent_key in _V11_AGENT_KEYS:
+            dto = await self._registry.get_dto_by_key(agent_key)
+            if dto is not None and not dto.enabled:
+                return None
+            return await resolve_skill(agent_key, registry=self._registry)
+        if enabled and agent_key not in enabled_keys:
+            return None
+        return get_skill_for_agent(agent_key)
 
     # ---------- 执行 ----------
 
@@ -387,6 +432,9 @@ class AgentOrchestrator:
             outcome = await self._execute_multi_agent(
                 plan, base_ctx, content=content, history=history
             )
+            # REQ-AG-03：多 Agent 分支同样透传 tool_call / confirmation_required
+            for passthrough in outcome.events:
+                yield passthrough
             citations_map = {str(item["document_id"]): item for item in outcome.citations}
             if outcome.citations:
                 yield StreamEvent("citations", {"citations": outcome.citations})
@@ -418,6 +466,9 @@ class AgentOrchestrator:
                                 )
                             elif event.event == "finished":
                                 finished = event.data
+                            elif event.event in _PASSTHROUGH_EVENTS:
+                                # REQ-AG-03：单 Agent 分支透传工具/确认事件（不影响 5 帧语义）
+                                yield event
                     involved.append(key)
                 except TimeoutError:
                     error_code = "AGENT_TIMEOUT"
@@ -494,6 +545,10 @@ class AgentOrchestrator:
             involved.append(key)
             sub_results.append((key, result))
 
+        passthrough_events = [
+            event for _key, result in sub_results for event in result.events
+        ]
+
         if not sub_results:
             return _MergeOutcome("", [], {}, [], "FAILED", error_code)
 
@@ -510,6 +565,7 @@ class AgentOrchestrator:
                 involved=involved,
                 status="PARTIAL",
                 error_code=error_code,
+                events=passthrough_events,
             )
 
         master_text, master_finished, master_ok = await self._master_merge(
@@ -525,6 +581,7 @@ class AgentOrchestrator:
             involved=involved,
             status=status,
             error_code=error_code,
+            events=passthrough_events,
         )
 
     async def _run_subagent(
@@ -554,14 +611,23 @@ class AgentOrchestrator:
             )
             pieces: list[str] = []
             finished: dict = {}
+            passthrough: list[StreamEvent] = []
             async with asyncio.timeout(AGENT_TIMEOUT_SECONDS):
                 async for event in skill.handle(ctx):
                     if event.event == "delta":
                         pieces.append(str(event.data.get("content", "")))
                     elif event.event == "finished":
                         finished = event.data
+                    elif event.event in _PASSTHROUGH_EVENTS:
+                        # 子 delta 由 Master 汇总，但工具/确认事件需要透传给前端
+                        passthrough.append(event)
             await item_session.commit()
-            return _SubagentResult(answer="".join(pieces).strip(), chunks=chunks, finished=finished)
+            return _SubagentResult(
+                answer="".join(pieces).strip(),
+                chunks=chunks,
+                finished=finished,
+                events=passthrough,
+            )
 
     # ---------- 读工具并行执行（REQ-AGENT-03 / C-ORCH-CONTEXT@1） ----------
 

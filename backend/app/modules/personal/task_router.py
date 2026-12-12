@@ -5,8 +5,9 @@
 
 - ``POST /tasks``：``mode="manual"`` 生成 ``pending`` 待办；``mode="draft"`` 生成
   ``awaiting_confirmation`` 草案（返回 ``confirmation.nonce``），草案不写任何业务表。
-- ``POST /tasks/{id}/confirm``：本批只做状态守卫（①存在与归属 / ②状态 / ③动作登记 /
-  ④端点 action / ⑤nonce），执行器由 V11-P0-06 注入。
+- ``POST /tasks/{id}/confirm``：注入 ``build_executor()``；路由只做 JSON 形状校验，
+  归属（404）与 ①~⑥ 六步、overrides 顺序判定统一由执行器在其独立事务内完成
+  （C-CONFIRM-EXEC@1 / REQ-CF-01~04 / REQ-TX-04~05）。
 - ``POST /tasks/{id}/cancel``：仅 ``pending``/``awaiting_confirmation``；终态 409。
 - ``GET /tasks/{id}``：含最近 20 步轨迹（``trajectory_limit`` ≤ 50，截断显式标记）。
 """
@@ -24,6 +25,7 @@ from app.common.exceptions import BadRequestError
 from app.common.schemas import Envelope, PageData
 from app.core.database import get_db
 from app.models import User
+from app.modules.chat.tools.executor import build_executor
 from app.modules.personal.schedule_service import (
     ScheduleCalendarOut,
     ScheduleIn,
@@ -77,6 +79,8 @@ class TaskUpdate(BaseModel):
 
 
 class ConfirmRequest(BaseModel):
+    """仅做 JSON 形状校验；overrides 身份/白名单顺序由执行器按 REQ-CF-04 判定。"""
+
     confirmation_nonce: str = Field(min_length=1, max_length=200)
     overrides: dict[str, Any] | None = None
 
@@ -196,7 +200,7 @@ async def confirm_task(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Envelope[TaskResultOut]:
-    svc = PersonalTaskService(session, current_user)
+    svc = PersonalTaskService(session, current_user, confirm_executor=build_executor())
     data = await svc.confirm_task(
         task_id,
         confirmation_nonce=payload.confirmation_nonce,

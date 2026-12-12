@@ -1,5 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
-import { streamSSE, type SSEDone, type SSEError, type SSEMeta } from '@/api/sse';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  streamSSE,
+  type SSEConfirmationRequired,
+  type SSEDone,
+  type SSEError,
+  type SSEMeta,
+  type SSEToolCall,
+} from '@/api/sse';
 import type { Citation } from '@/types';
 
 export type ChatPhase = 'idle' | 'streaming';
@@ -42,17 +49,33 @@ export interface SendOptions {
 export function useSSEChat() {
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [streaming, setStreaming] = useState<StreamingAssistant | null>(null);
+  /** V1.1 可选帧状态：不影响 content/citations/phase 既有机理（C-SSE-FRAMES@1） */
+  const [toolCalls, setToolCalls] = useState<SSEToolCall[]>([]);
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<SSEConfirmationRequired | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  /** 中断当前流(后端会持久化已生成的部分内容) */
+  /** 卸载时中止在途流（后端会持久化已生成的部分内容） */
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  /** 中断当前流(后端会持久化已生成的部分内容)；待确认请求随中断失效 */
   const stop = useCallback(() => {
     abortRef.current?.abort();
+    setToolCalls([]);
+    setPendingConfirmation(null);
   }, []);
 
   /** 定稿后清理流式过渡态,由页面在消费完 outcome 后调用 */
   const reset = useCallback(() => {
     setPhase('idle');
     setStreaming(null);
+    setToolCalls([]);
+    setPendingConfirmation(null);
   }, []);
 
   const send = useCallback(async (opts: SendOptions): Promise<SendOutcome> => {
@@ -62,6 +85,8 @@ export function useSSEChat() {
 
     setPhase('streaming');
     setStreaming({ content: '', citations: [], meta: null });
+    setToolCalls([]);
+    setPendingConfirmation(null);
 
     let meta: SSEMeta | null = null;
     let content = '';
@@ -85,6 +110,12 @@ export function useSSEChat() {
           onDelta: (delta) => {
             content += delta;
             setStreaming((s) => (s ? { ...s, content } : s));
+          },
+          onToolCall: (t) => {
+            setToolCalls((prev) => [...prev, t]);
+          },
+          onConfirmationRequired: (c) => {
+            setPendingConfirmation(c);
           },
           onDone: (d) => {
             doneData = d;
@@ -130,5 +161,5 @@ export function useSSEChat() {
     };
   }, []);
 
-  return { phase, streaming, send, stop, reset };
+  return { phase, streaming, toolCalls, pendingConfirmation, send, stop, reset };
 }

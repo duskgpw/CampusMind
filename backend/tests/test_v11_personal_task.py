@@ -14,6 +14,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 from sqlalchemy import func, select, update
 
+from app.common.exceptions import BadRequestError
 from app.core.database import SessionLocal
 from app.models import (
     AgentExecutionRecord,
@@ -113,32 +114,42 @@ async def test_invalid_state_transition_returns_409(client, db_session):
     assert cancelled.json()["code"] == "INVALID_TASK_STATE"
 
 
-async def test_draft_confirm_without_executor_returns_400_without_fake_success(
-    client, db_session
-):
-    _, headers = await _student(client, db_session, "v11-task-confirm@test.edu")
+async def test_draft_confirm_without_executor_returns_400_without_fake_success(db_session):
+    """服务层单测：``confirm_executor=None`` 时 confirm 仍返回 400 且不假成功（REQ-TX-04）。
 
-    draft = await client.post(
-        "/api/v1/personal/tasks", json=_DRAFT_PAYLOAD, headers=headers
+    T7 已为 HTTP ``/confirm`` 注入执行器，故本用例不得走 HTTP，只校验服务层守卫语义。
+    """
+    user = await insert_user(
+        db_session,
+        email=f"v11-task-confirm-{uuid.uuid4().hex[:8]}@test.edu",
+        role="STUDENT",
     )
-    assert draft.status_code == 201, draft.text
-    data = draft.json()["data"]
-    assert data["status"] == "awaiting_confirmation"
-    nonce = data["confirmation"]["nonce"]
+    service = PersonalTaskService(db_session, user)
+    draft = await service.create_draft(
+        title="宿舍报修：水管漏水",
+        pending_action_type="create_repair_request",
+        pending_action_payload={
+            "building": "1 栋",
+            "room": "101",
+            "description": "卫生间水管漏水",
+        },
+        source_type="AGENT",
+        task_category="REPAIR",
+    )
+    assert draft.status == "awaiting_confirmation"
+    nonce = draft.confirmation.nonce
     assert nonce
 
-    confirmed = await client.post(
-        f"/api/v1/personal/tasks/{data['id']}/confirm",
-        json={"confirmation_nonce": nonce},
-        headers=headers,
-    )
-    assert confirmed.status_code == 400, confirmed.text
-    assert confirmed.json()["code"] == "BAD_REQUEST"
+    with pytest.raises(BadRequestError) as exc_info:
+        await service.confirm_task(draft.id, confirmation_nonce=nonce)
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.code == "BAD_REQUEST"
 
-    await db_session.rollback()  # 读取 API 请求已提交的最新状态
     task = (
         await db_session.execute(
-            select(PersonalTask).where(PersonalTask.id == uuid.UUID(data["id"]))
+            select(PersonalTask)
+            .where(PersonalTask.id == draft.id)
+            .execution_options(populate_existing=True)
         )
     ).scalar_one()
     assert task.status == "awaiting_confirmation"

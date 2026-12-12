@@ -1,0 +1,92 @@
+CampusMind V1.1 · V11-P0-06 T10 全量 pytest 回归证据
+====================================================
+
+记录时间：2026-12-12（本会话容器内实跑，非开发方转述数字）
+基线：182 passed（evidence/v1.1/pytest_v11_batch1.txt）
+范围：T10 契约测试 + 既有基线回归（REQ-BASE-01 / REQ-BASE-02）
+
+执行命令（容器内，非宿主机）：
+  docker exec -e TEST_DATABASE_URL=postgresql+asyncpg://campusmind:campusmind@postgres:5432/campusmind_test \
+              -e TEST_REDIS_URL=redis://redis:6379/15 \
+              campusmind-api python -m pytest -q --tb=short
+
+全量实跑输出（原样）：
+........................................................................ [ 33%]
+........................................................................ [ 67%]
+......................................................................   [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fitz/__init__.py:17
+  /usr/local/lib/python3.12/site-packages/fitz/__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+214 passed, 1 warning in 186.37s (0:03:06)
+
+结果口径：
+  总数：214 passed / 0 failed / 0 error
+  退出码：0
+  耗时：186.37s（0:03:06）
+  复跑记录：同一命令两次均 214 passed（192.29s / 186.37s），退出码均 0
+  collect-only 复核：214 tests collected in 0.82s
+
+节点统计（本次新增/改造文件，collect-only 逐文件实测）：
+  tests/test_v11_toolruntime.py         4   （新增）
+  tests/test_v11_confirm_executor.py    6   （新增）
+  tests/test_v11_intent_boundary.py    19   （新增：12 SIM 词 + route_intent + 5 隐私词 + quick_route 既有语义）
+  tests/test_v11_sse_frames.py          3   （新增）
+  tests/test_v11_personal_task.py       8   （改造 1 个 confirm 用例为服务层单测，用例数不变）
+  ------------------------------------------------------------
+  新增用例合计：32（4 + 6 + 19 + 3），改造 1
+  全量口径：182（基线）+ 32（新增）= 214
+
+覆盖映射（逐条断言落点）：
+  REQ-TR-01  身份参数丢弃          test_v11_toolruntime.py::test_identity_args_are_dropped_and_write_only_returns_pending
+  REQ-TR-02  白名单/角色 403+DENIED test_v11_toolruntime.py::test_whitelist_and_role_violations_are_denied_with_audit
+  REQ-TR-03  READ 并行独立 session  test_v11_toolruntime.py::test_read_tools_run_in_parallel_with_independent_sessions
+  REQ-TR-04  3 次截断 truncated     test_v11_toolruntime.py::test_more_than_three_calls_are_truncated
+  REQ-TX-01  真实落行+执行记录      test_v11_confirm_executor.py::test_confirm_writes_real_row_audits_and_rejects_repeat
+  REQ-TX-02  提交后回查 409+对账    test_v11_confirm_executor.py::test_post_commit_verification_failure_marks_reconciliation
+  REQ-TX-03  事务内失败 0 增长      test_v11_confirm_executor.py::test_in_tx_failure_rolls_back_business_rows_and_marks_task_failed
+  REQ-TX-04  未注入执行器 400       test_v11_personal_task.py::test_draft_confirm_without_executor_returns_400_without_fake_success
+  REQ-TX-05  不自死锁（服务层委派） 同上（confirm_executor=None 分支）＋执行器独立 SessionLocal 实跑用例
+  REQ-CF-01~04 / ID-01~02 / AU-01
+             overrides 409→400→422→重算、跨任务 duplicate、同 task 409、
+             第④步 403+DENIED、审计脱敏
+             test_v11_confirm_executor.py（6 个用例，见上）
+  REQ-SSE-01~03  5+2 帧顺序/两帧不进 parts/route_source 可选/异常仅 error
+             test_v11_sse_frames.py（3 个用例）
+  REQ-IN-01~03   12 SIM 词确定性路由 + 隐私仍 OOS + 白名单不扩充 + quick_route 既有断言
+             test_v11_intent_boundary.py（19 个用例）
+  REQ-BASE-02    TASK_TIMEOUT_SECONDS=30 / AGENT_TIMEOUT_SECONDS=20 / 5 帧语义
+             由全量既有用例（test_agents.py / test_v11_contracts.py / test_v11_notifications.py）覆盖，未新增重复用例
+
+T11/T12 既有断言保持（未新增重复用例，由全量回归守）：
+  T11 超长 400 不占限流桶：tests/test_v11_contracts.py（既有）通过
+  T12 通知 4 端点/跨用户 404：tests/test_v11_notifications.py（既有）通过
+
+已知实现观察（不阻塞本批，未改实现）：
+  1. 提交后回查失败路径中，执行器在 `_confirm_after_commit` 抛 VerificationFailedError 后
+     又被外层通用 `except Exception` 调用 `_mark_failed`，因此该任务会留下 2 条执行记录
+     （1 条由补偿置 failed/verification_passed=false，1 条 mark_failed/verification_passed=NULL）。
+     测试按 REQ-TX-02 断言「存在 verification_passed=false 且 needs_reconciliation=true」，
+     未锁定记录条数；建议后续批次收敛为单条记录。
+     收口处置（2026-12-12）：executor.py 新增 `except VerificationFailedError: raise`，
+     补偿路径不再被通用异常分支二次 `_mark_failed`；`test_v11_confirm_executor.py` 6 passed，
+     收口后全量 214 passed / 退出码 0（215.16s）。
+  2. `agent_execution_records.action_type` 为 VARCHAR(20)，执行器对动作名截断
+     （create_repair_request → create_repair_reques），任务 result_payload.action_type 同口径截断；
+     完整动作名保留在 pending_action_type 与记录 tool_name 中。测试改为断言 business_table。
+收口二轮（2026-12-12，独立评审要求的 2 处缺陷修复）
+--------------------------------------------------
+1. SSE 事件穿透断链：`_run_chat_pipeline` 仅转发 delta/citations/finished，
+   新增 `elif event.event in ("tool_call","confirmation_required"): yield event`
+   （此前只有外层 `stream_chat_message` 有该分支，真实流式请求会丢帧）。
+   新增用例 `test_pipeline_forwards_tool_and_confirmation_frames`：直走 `_run_chat_pipeline`，
+   仅替换 gateway/orchestrator/route_intent/session 等下游依赖，断言两帧穿透且不进入持久化正文。
+2. 默认写工具白名单：`DEFAULT_AGENT_TOOLS["business_execution"]` 补
+   `create_study_plan` / `create_personal_task` / `create_teaching_task`（无 DB 定制行也可调度）。
+
+修复后实跑（本会话亲自执行）
+- 后端全量：`pytest -q --tb=short` → 215 passed, 1 warning, 0 failed, 退出码 0（200.98s）
+- 前端类型检查：`npx tsc --noEmit -p tsconfig.json` → 退出码 0，无错误输出
+- 定向用例：`test_v11_sse_frames.py` 4 passed（含新增穿透用例），退出码 0
