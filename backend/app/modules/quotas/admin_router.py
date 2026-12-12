@@ -50,6 +50,8 @@ async def update_quota_policies(
         tenant_id=admin.tenant_id, actor=admin, items=payload.policies
     )
     await session.commit()
+    for row in rows:
+        await session.refresh(row)
     try:
         await get_redis().delete(policy_cache_key(admin.tenant_id))
     except Exception:

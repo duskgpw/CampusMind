@@ -119,7 +119,19 @@ export function useSSEChat() {
             setStreaming((s) => (s ? { ...s, content } : s));
           },
           onToolCall: (t) => {
-            setToolCalls((prev) => [...prev, t]);
+            setToolCalls((prev) => {
+              if (t.phase === 'end') {
+                const startIdx = prev.findIndex(
+                  (item) => item.tool_name === t.tool_name && item.phase === 'start',
+                );
+                if (startIdx >= 0) {
+                  const next = [...prev];
+                  next[startIdx] = { ...prev[startIdx], ...t, phase: 'end' };
+                  return next;
+                }
+              }
+              return [...prev, t];
+            });
           },
           onConfirmationRequired: (c) => {
             setPendingConfirmation(c);

@@ -68,6 +68,11 @@ const STAGE_LABEL: Record<string, string> = {
   generating: 'AI 正在生成回答…',
 };
 
+const appendUniqueMessages = (existing: Message[], incoming: Message[]): Message[] => {
+  const incomingIds = new Set(incoming.map((m) => m.id));
+  return [...existing.filter((m) => !incomingIds.has(m.id)), ...incoming];
+};
+
 function UserBubble({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
@@ -323,7 +328,9 @@ export default function ChatPage() {
             created_at: now,
           };
           queryClient.setQueryData<Conversation>(['conversation', convId], (old) =>
-            old ? { ...old, messages: [...(old.messages ?? []), userMsg, assistantMsg] } : old,
+            old
+              ? { ...old, messages: appendUniqueMessages(old.messages ?? [], [userMsg, assistantMsg]) }
+              : old,
           );
           syncListMeta(convId, outcome.done.conversation_title, now, 2);
           if (outcome.done.remaining_quota != null) {
@@ -348,9 +355,9 @@ export default function ChatPage() {
             : '回答已中断,以上为已保留的生成内容';
           queryClient.setQueryData<Conversation>(['conversation', convId], (old) => {
             if (!old) return old;
-            const next = [...(old.messages ?? []), userMsg];
+            const incoming: Message[] = [userMsg];
             if (partial) {
-              next.push({
+              incoming.push({
                 id: `local-assistant-${Date.now()}`,
                 conversation_id: convId,
                 role: 'assistant',
@@ -359,7 +366,7 @@ export default function ChatPage() {
                 created_at: now,
               });
             }
-            return { ...old, messages: next };
+            return { ...old, messages: appendUniqueMessages(old.messages ?? [], incoming) };
           });
           syncListMeta(convId, undefined, now, partial ? 2 : 1);
           reset();
@@ -375,7 +382,7 @@ export default function ChatPage() {
         } else {
           // error 帧:主备全失败,不消耗额度;保留用户消息并展示错误行
           queryClient.setQueryData<Conversation>(['conversation', convId], (old) =>
-            old ? { ...old, messages: [...(old.messages ?? []), userMsg] } : old,
+            old ? { ...old, messages: appendUniqueMessages(old.messages ?? [], [userMsg]) } : old,
           );
           syncListMeta(convId, undefined, now, 1);
           setLocalErrors((prev) => [
@@ -629,6 +636,15 @@ export default function ChatPage() {
     );
   };
 
+  const hasStreamedUserInMessages = Boolean(
+    streaming?.meta?.user_message_id &&
+      messages.some((m) => m.id === streaming.meta!.user_message_id),
+  );
+  const lastMessage = messages[messages.length - 1];
+  const hasPendingAtTail = Boolean(
+    pendingUser && lastMessage?.role === 'user' && lastMessage.content === pendingUser,
+  );
+
   const renderMessages = () => (
     <>
       {messages.map((m) =>
@@ -646,7 +662,9 @@ export default function ChatPage() {
           </div>
         </div>
       ))}
-      {pendingUser && <UserBubble content={pendingUser} />}
+      {pendingUser && !hasStreamedUserInMessages && !hasPendingAtTail && (
+        <UserBubble content={pendingUser} />
+      )}
       {renderToolCalls()}
       {executedConfirmations.map((e) => (
         <div

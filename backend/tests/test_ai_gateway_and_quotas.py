@@ -819,3 +819,43 @@ async def test_multi_agent_subagent_usage_does_not_consume_quota(
     summary = await quota.quota_summary(user=user)
     assert summary["used_today"] == 1
     assert summary["remaining_today"] == 4
+
+
+async def test_admin_put_quota_policies_create_and_update_returns_200(client, db_session):
+    """PUT /api/v1/admin/quota-policies 提交后 refresh 避免 updated_at MissingGreenlet 500。"""
+    _, admin_h = await admin_headers(db_session)
+    create_resp = await client.put(
+        "/api/v1/admin/quota-policies",
+        json={
+            "policies": [
+                {
+                    "role": "STUDENT",
+                    "daily_request_limit": 30,
+                    "rate_limit_per_minute": 10,
+                    "max_input_chars": 2000,
+                }
+            ]
+        },
+        headers=admin_h,
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    assert create_resp.json()["data"][0]["daily_request_limit"] == 30
+    assert create_resp.json()["data"][0]["updated_at"]
+
+    update_resp = await client.put(
+        "/api/v1/admin/quota-policies",
+        json={
+            "policies": [
+                {
+                    "role": "STUDENT",
+                    "daily_request_limit": 45,
+                    "rate_limit_per_minute": 12,
+                    "max_input_chars": 2500,
+                }
+            ]
+        },
+        headers=admin_h,
+    )
+    assert update_resp.status_code == 200, update_resp.text
+    assert update_resp.json()["data"][0]["daily_request_limit"] == 45
+    assert update_resp.json()["data"][0]["updated_at"]
