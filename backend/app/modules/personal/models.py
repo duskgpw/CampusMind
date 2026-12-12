@@ -373,7 +373,7 @@ class AgentExecutionRecord(Base):
     )
     agent_key: Mapped[str] = mapped_column(String(64), nullable=False)
     tool_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    action_type: Mapped[str] = mapped_column(String(20), nullable=False)  # read/plan/...
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)  # read/plan/...
     input_summary: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )

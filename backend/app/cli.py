@@ -3,6 +3,8 @@
 用法（在 backend/ 目录）：
     python -m app.cli init-system    # 幂等种子：默认租户/配额策略/知识分类/五类 Agent/可选初始管理员
     python -m app.cli create-admin   # 交互创建 ADMIN
+    python -m app.cli seed-v11-demo [--tenant CODE] [--force]
+                                     # 幂等写入 V1.1 演示数据（账号/模拟教务/6 Agent）
 """
 
 import asyncio
@@ -17,6 +19,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.security import hash_password  # C-SECURITY@1 冻结契约签名
 from app.models import AgentRegistry, KnowledgeCategory, QuotaPolicy, Tenant, User
+from app.modules.campus_sim.seed_data import seed_v11_demo
 
 WELCOME_MESSAGE_SEED = (
     "你好，我是云南财经大学智能校园助手。你可以查询校规校纪与办事指南，"
@@ -295,13 +298,59 @@ async def create_admin() -> int:
     return 0
 
 
+async def seed_v11_demo_command(tenant_code: str, force: bool) -> int:
+    """`seed-v11-demo`：幂等写入 V1.1 演示数据；`--force` 先清理演示行再重建。"""
+    async with SessionLocal() as session:
+        tenant = await _get_tenant(session, tenant_code)
+        if tenant is None:
+            print(f"租户不存在：{tenant_code}，请先执行 python -m app.cli init-system")
+            return 1
+        counts = await seed_v11_demo(session, tenant_id=tenant.id, force=force)
+        summary = "，".join(f"{key}={value}" for key, value in counts.items())
+        print(f"[seed-v11-demo] 租户 {tenant.code} force={force} 完成：{summary}")
+    return 0
+
+
+def _parse_seed_v11_demo_args(argv: list[str]) -> tuple[str, bool]:
+    tenant_code = settings.DEFAULT_TENANT_CODE
+    force = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--force":
+            force = True
+        elif arg.startswith("--tenant="):
+            tenant_code = arg.split("=", 1)[1].strip()
+        elif arg == "--tenant":
+            index += 1
+            if index >= len(argv):
+                print("--tenant 缺少参数值")
+                raise SystemExit(1)
+            tenant_code = argv[index].strip()
+        else:
+            print(f"未知参数：{arg}")
+            raise SystemExit(1)
+        index += 1
+    if not tenant_code:
+        print("租户编码不能为空")
+        raise SystemExit(1)
+    return tenant_code, force
+
+
 def main() -> None:
     commands = {
         "init-system": init_system,
         "create-admin": create_admin,
     }
+    usage = "用法：python -m app.cli {init-system|create-admin|seed-v11-demo [--tenant CODE] [--force]}"
+    if not sys.argv[1:]:
+        print(usage)
+        raise SystemExit(1)
+    if sys.argv[1] == "seed-v11-demo":
+        tenant_code, force = _parse_seed_v11_demo_args(sys.argv[2:])
+        raise SystemExit(asyncio.run(seed_v11_demo_command(tenant_code, force)))
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
-        print("用法：python -m app.cli {init-system|create-admin}")
+        print(usage)
         raise SystemExit(1)
     raise SystemExit(asyncio.run(commands[sys.argv[1]]()))
 

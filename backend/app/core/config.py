@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # V1.1 编排入口（AgentOrchestrator.execute_v11）的整任务预算：显式传参覆盖，
     # 不写回 orchestrator.TASK_TIMEOUT_SECONDS=30 / AGENT_TIMEOUT_SECONDS=20 基线常量
     V11_TASK_TIMEOUT_SECONDS: int = 45
+    # V1.1 演示账号（student1..5/teacher1..3@ynufe.edu.cn）的统一初始密码，供
+    # seed-v11-demo 与演示环境重置使用；仅作用于演示数据，生产环境应覆盖
+    V11_DEMO_PASSWORD: str = "Demo@12345"
     UPLOAD_DIR: str = "/storage/uploads"
     MAX_UPLOAD_MB: int = 20
     INITIAL_ADMIN_EMAIL: str | None = None

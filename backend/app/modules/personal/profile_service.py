@@ -1,20 +1,25 @@
-"""个人档案服务（V1.1_API_DESIGN.md §三.1、C-PERSONAL-PROFILE@1）。
+"""个人档案服务（V1.1_API_DESIGN.md §三.1、C-PERSONAL-PROFILE@1、C-ADMIN-CONTRACT@1）。
 
 字段归属（G-10）：`phone_mock`/`bio` 为本人可写；`student_or_staff_no`/`college`/`major`/
 `grade`/`class_id`/`title`/`role` 为管理员专写字段，本人 PATCH 命中即 403（B-06：不做
 静默忽略、不降级为 422）；白名单外的其余字段统一 422 VALIDATION_ERROR。
-写操作单次 commit（RFC-002）。
+管理端 `admin_update_profile` 走独立的写白名单（另含 `has_disciplinary_penalty`/
+`phone_mock`/`bio`），用户或档案不存在一律 404 且不隐式建档。
+写操作单次 commit（RFC-002）：档案更新与审计行在同一事务内提交。
 """
 
 import logging
+import uuid
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AppError, ForbiddenError, NotFoundError
 from app.models import User
+from app.modules.audit.service import AuditService
+from app.modules.campus_sim.models import SimClass
 from app.modules.personal.models import PersonalProfile
 from app.modules.personal.schemas import ProfileOut, ProfileSelfUpdate
 
@@ -36,6 +41,38 @@ CRITICAL_PROFILE_FIELDS = frozenset(
 # G-10：PATCH /api/v1/personal/profile 的本人可写白名单
 PROFILE_SELF_WRITABLE_FIELDS = frozenset({"phone_mock", "bio"})
 
+# G-10 / C-ADMIN-CONTRACT@1：PATCH /api/v1/admin/personal-profiles/{user_id} 可写白名单
+ADMIN_PROFILE_WRITABLE_FIELDS = frozenset(
+    {
+        "student_or_staff_no",
+        "college",
+        "major",
+        "grade",
+        "class_id",
+        "title",
+        "phone_mock",
+        "bio",
+        "has_disciplinary_penalty",
+    }
+)
+
+
+class AdminProfileUpdate(BaseModel):
+    """管理端档案写入取值校验；未提交字段不落库（以 model_fields_set 判定）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    student_or_staff_no: str | None = Field(default=None, max_length=64)
+    college: str | None = Field(default=None, max_length=128)
+    major: str | None = Field(default=None, max_length=128)
+    grade: str | None = Field(default=None, max_length=32)
+    class_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, max_length=64)
+    phone_mock: str | None = Field(default=None, max_length=32)
+    bio: str | None = None
+    # 用 Optional 区分「显式置 null」与「未提交」，null 由下方显式拒绝
+    has_disciplinary_penalty: bool | None = None
+
 
 class ProfileService:
     def __init__(self, session: AsyncSession, user: User) -> None:
@@ -56,7 +93,9 @@ class ProfileService:
             raise NotFoundError("个人档案不存在")
         return profile
 
-    def _to_out(self, profile: PersonalProfile) -> ProfileOut:
+    def _to_out(self, profile: PersonalProfile, user: User | None = None) -> ProfileOut:
+        """`user` 缺省为当前登录用户；管理端读他人档案时传目标用户。"""
+        account = user or self.user
         return ProfileOut(
             id=profile.id,
             user_id=profile.user_id,
@@ -78,11 +117,11 @@ class ProfileService:
             phone_mock=profile.phone_mock,
             bio=profile.bio,
             is_mock_data=profile.is_mock_data,
-            email=self.user.email,
-            display_name=self.user.display_name,
-            role=self.user.role,
-            status=self.user.status,
-            is_active=self.user.status == "ACTIVE",
+            email=account.email,
+            display_name=account.display_name,
+            role=account.role,
+            status=account.status,
+            is_active=account.status == "ACTIVE",
             created_at=profile.created_at,
             updated_at=profile.updated_at,
         )
@@ -125,3 +164,86 @@ class ProfileService:
         await self.session.commit()
         await self.session.refresh(profile)
         return self._to_out(profile)
+    async def admin_update_profile(
+        self,
+        user_id: uuid.UUID,
+        payload: dict[str, Any],
+        *,
+        ip_address: str | None = None,
+    ) -> ProfileOut:
+        """管理端档案 PATCH（C-ADMIN-CONTRACT@1）：白名单字段写入，单次 commit。
+
+        - 用户不存在或跨租户、目标用户无档案 → 404，且不做隐式建档。
+        - `class_id` 指向本租户 `sim_classes` 之外的班级 → 422。
+        - 审计行与档案更新在同一事务内提交，`ip_address` 由路由层从请求提取。
+        """
+        if not payload:
+            raise AppError("请求体不能为空", code="VALIDATION_ERROR", http_status=422)
+        if not isinstance(payload, dict):
+            raise AppError("请求体必须为 JSON 对象", code="VALIDATION_ERROR", http_status=422)
+
+        unknown = sorted(set(payload) - ADMIN_PROFILE_WRITABLE_FIELDS)
+        if unknown:
+            names = "、".join(unknown)
+            raise AppError(
+                f"字段 {names} 不在管理端档案可写白名单内",
+                code="VALIDATION_ERROR",
+                http_status=422,
+            )
+
+        try:
+            validated = AdminProfileUpdate.model_validate(payload)
+        except ValidationError as exc:
+            raise AppError("参数校验失败", code="VALIDATION_ERROR", http_status=422) from exc
+
+        fields_set = validated.model_fields_set
+        if "has_disciplinary_penalty" in fields_set and validated.has_disciplinary_penalty is None:
+            raise AppError(
+                "has_disciplinary_penalty 不可置空", code="VALIDATION_ERROR", http_status=422
+            )
+
+        tenant_id = self.user.tenant_id
+        target_user = (
+            await self.session.execute(
+                select(User).where(User.id == user_id, User.tenant_id == tenant_id)
+            )
+        ).scalar_one_or_none()
+        if target_user is None:
+            raise NotFoundError("用户不存在")
+
+        profile = (
+            await self.session.execute(
+                select(PersonalProfile).where(
+                    PersonalProfile.user_id == user_id,
+                    PersonalProfile.tenant_id == tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if profile is None:
+            raise NotFoundError("个人档案不存在")
+
+        if validated.class_id is not None:
+            class_exists = (
+                await self.session.execute(
+                    select(SimClass.id).where(
+                        SimClass.id == validated.class_id, SimClass.tenant_id == tenant_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if class_exists is None:
+                raise AppError("目标班级不存在", code="VALIDATION_ERROR", http_status=422)
+
+        for field in sorted(fields_set):
+            setattr(profile, field, getattr(validated, field))
+
+        await AuditService(self.session).log(
+            actor_id=self.user.id,
+            action="PERSONAL_PROFILE_ADMIN_UPDATE",
+            target_type="personal_profile",
+            target_id=str(profile.id),
+            detail={"user_id": str(user_id), "fields": sorted(fields_set)},
+            ip_address=ip_address,
+        )
+        await self.session.commit()
+        await self.session.refresh(profile)
+        return self._to_out(profile, user=target_user)

@@ -91,9 +91,9 @@ _RECORD_STATUS_FAILED = "failed"
 _RECORD_STATUS_DENIED = "DENIED"
 _ERROR_VERIFICATION_FAILED = "verification_failed"
 _ERROR_EXECUTION_FAILED = "execution_failed"
-# agent_execution_records.action_type 为 VARCHAR(20)（V1.0 口径），超长动作名截断，
+# agent_execution_records.action_type 为 VARCHAR(64)（V1.1 口径，0005 迁移同步），超长动作名仍截断，
 # 完整动作名保存在 task.pending_action_type 与执行记录 tool_name 中。
-_ACTION_TYPE_MAX_CHARS = 20
+_ACTION_TYPE_MAX_CHARS = 64
 
 
 class VerificationFailedError(AppError):
