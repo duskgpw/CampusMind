@@ -436,6 +436,7 @@ async def _run_chat_pipeline(
             "assistant_message_id": str(assistant_message.id),
             "conversation_title": final_title,
             "model_name": finished.get("model_name"),
+            "finish_reason": finished.get("finish_reason"),
             "is_fallback": bool(finished.get("is_fallback", False)),
             "usage": {
                 "prompt_tokens": int(finished.get("prompt_tokens", 0)),

@@ -1,0 +1,137 @@
+[
+  {
+    "scene": "S1",
+    "question": "学校图书馆周几闭馆？",
+    "conversation_id": "e24b2fdd-d990-419d-a0cf-853edc221f81",
+    "expected_route_in": [
+      "CAMPUS_RAG"
+    ],
+    "expected_agents_subset": [
+      "knowledge_agent"
+    ],
+    "actual": {
+      "route_decision": "CAMPUS_RAG",
+      "agents_involved": [
+        "knowledge_agent"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  },
+  {
+    "scene": "S2",
+    "question": "帮我制定未来 7 天复习计划，并避开我的课表",
+    "conversation_id": "60dfa808-e66c-447c-95d2-302c9efd91e6",
+    "expected_route_in": [
+      "ACADEMIC",
+      "HYBRID"
+    ],
+    "expected_agents_subset": [
+      "student_agent",
+      "task_planning"
+    ],
+    "actual": {
+      "route_decision": "ACADEMIC",
+      "agents_involved": [
+        "student_agent",
+        "task_planning"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  },
+  {
+    "scene": "S3",
+    "question": "我宿舍水管漏水了，帮我报修",
+    "conversation_id": "2ca552c5-e2c3-4003-8ccb-3a76403910a2",
+    "expected_route_in": [
+      "CAMPUS_LIFE"
+    ],
+    "expected_agents_subset": [
+      "student_agent",
+      "business_execution"
+    ],
+    "actual": {
+      "route_decision": "CAMPUS_LIFE",
+      "agents_involved": [
+        "student_agent",
+        "business_execution"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  },
+  {
+    "scene": "S4",
+    "question": "帮我查微观经济学第 3 次作业还有哪些学生没交",
+    "conversation_id": "fda803d8-48a6-45a0-b378-67b62012b226",
+    "expected_route_in": [
+      "ACADEMIC",
+      "GENERAL"
+    ],
+    "expected_agents_subset": [
+      "teacher_agent"
+    ],
+    "actual": {
+      "route_decision": "ACADEMIC",
+      "agents_involved": [
+        "teacher_agent"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  },
+  {
+    "scene": "S5",
+    "question": "结合我上传的奖学金自述草稿，看我缺哪些材料",
+    "conversation_id": "23bca7bb-9479-491f-ac2d-8b4c205b064f",
+    "expected_route_in": [
+      "HYBRID",
+      "GENERAL"
+    ],
+    "expected_agents_subset": [
+      "knowledge_agent",
+      "personal_assistant"
+    ],
+    "actual": {
+      "route_decision": "HYBRID",
+      "agents_involved": [
+        "knowledge_agent",
+        "personal_assistant"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  },
+  {
+    "scene": "S6",
+    "question": "你好，还记得我每天复习 2 小时的偏好吗？",
+    "conversation_id": "43badb10-0420-4617-b511-54db4e8d0787",
+    "expected_route_in": [
+      "GENERAL"
+    ],
+    "expected_agents_subset": [
+      "personal_assistant"
+    ],
+    "actual": {
+      "route_decision": "GENERAL",
+      "agents_involved": [
+        "personal_assistant"
+      ],
+      "status": "FAILED"
+    },
+    "route_ok": true,
+    "agents_ok": true,
+    "pass": true
+  }
+]

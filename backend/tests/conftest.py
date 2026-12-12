@@ -416,6 +416,7 @@ def mock_llm(monkeypatch):
             completion_tokens=8,
             latency_ms=3,
             config_id="mock-config",
+            finish_reason="stop",
         )
 
     async def fake_chat_completion_stream(
@@ -453,6 +454,7 @@ def mock_llm(monkeypatch):
                 completion_tokens=12,
                 latency_ms=7,
                 config_id="mock-config",
+                finish_reason="stop",
             ),
         )
 

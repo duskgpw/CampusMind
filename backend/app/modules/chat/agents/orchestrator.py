@@ -235,6 +235,19 @@ class AgentOrchestrator:
         enabled = await self._registry.list_enabled()
         enabled_keys = {agent.agent_key for agent in enabled}
 
+        # T-07 S1：DB 启用 V1.1 knowledge_agent 时，CAMPUS_RAG 纳入 knowledge_agent；
+        # 无种子测试（仅 V1.0 旧行）不触发，保持 campus_qa（test_agents_cases 契约）。
+        if intent.intent_type == "CAMPUS_RAG" and not v11_keys and "knowledge_agent" in enabled_keys:
+            # S1：agent 名记 knowledge_agent，但实际 skill 复用受控 RAG（citations 1:1 对齐，
+            # 避免 ConfigurableToolSkill 的工具检索导致【资料N】编号错位）。
+            knowledge_skill = get_skill_for_intent("CAMPUS_RAG")
+            if knowledge_skill is not None:
+                return AgentPlan(
+                    agents=["knowledge_agent"],
+                    execution_mode="SINGLE",
+                    items=[("knowledge_agent", knowledge_skill)],
+                )
+
         items: list[tuple[str, BaseAgentSkill]] = []
         if intent.agents:
             for key in intent.agents:
@@ -777,6 +790,7 @@ class AgentOrchestrator:
                             "is_fallback": chunk.result.is_fallback,
                             "prompt_tokens": chunk.result.prompt_tokens,
                             "completion_tokens": chunk.result.completion_tokens,
+                            "finish_reason": chunk.result.finish_reason,
                         }
             text = "".join(pieces).strip()
             if not text:
@@ -1081,6 +1095,7 @@ class AgentOrchestrator:
             "is_fallback": bool((finished or {}).get("is_fallback", False)),
             "prompt_tokens": int((finished or {}).get("prompt_tokens", 0)),
             "completion_tokens": int((finished or {}).get("completion_tokens", 0)),
+            "finish_reason": (finished or {}).get("finish_reason") or "stop",
         }
 
     @staticmethod

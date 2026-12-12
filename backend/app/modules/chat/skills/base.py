@@ -72,6 +72,7 @@ def finished_event(result: Any) -> StreamEvent:
             "is_fallback": result.is_fallback,
             "prompt_tokens": result.prompt_tokens,
             "completion_tokens": result.completion_tokens,
+            "finish_reason": getattr(result, "finish_reason", None),
         },
     )
 

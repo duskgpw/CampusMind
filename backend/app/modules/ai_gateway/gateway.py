@@ -76,6 +76,8 @@ class LLMResult:
     config_id: str
     # C-GATEWAY-TOOLS@1：规范化的工具调用；上游未返回时为 None（含未启用 tools 的调用）
     tool_calls: list[dict] | None = None
+    # A5：上游 finish_reason（stop/length/...），供 done 帧与验收扫描透传
+    finish_reason: str | None = None
 
 
 @dataclass
@@ -170,6 +172,7 @@ class LLMGateway:
                 latency_ms=latency_ms,
                 config_id=str(config.id),
                 tool_calls=tool_calls,
+                finish_reason=(usage or {}).get("finish_reason"),
             )
         raise AiProviderUnavailableError("AI 服务暂时不可用（主备模型均调用失败），请稍后再试")
 
@@ -373,6 +376,7 @@ class LLMGateway:
                     latency_ms=latency_ms,
                     config_id=str(config.id),
                     tool_calls=tool_calls,
+                    finish_reason=(upstream_usage or {}).get("finish_reason"),
                 ),
             )
             return
@@ -449,6 +453,8 @@ class LLMGateway:
                         # M03-P1-03：finish_reason 非 null 视为兼容供应商的显式完成标志
                         if choices[0].get("finish_reason") is not None:
                             completed = True
+                            usage = dict(usage or {})
+                            usage["finish_reason"] = choices[0].get("finish_reason")
                     if delta_content or tool_deltas or usage:
                         yield delta_content, tool_deltas, usage
                 if not completed:
@@ -505,11 +511,13 @@ class LLMGateway:
         choices = data.get("choices") or []
         content = ""
         tool_calls: list[dict] | None = None
+        usage: dict = dict(data.get("usage") or {})
         if choices:
             message = choices[0].get("message") or {}
             content = message.get("content") or ""
             tool_calls = self._parse_tool_calls(message)
-        return content, tool_calls, data.get("usage")
+            usage["finish_reason"] = choices[0].get("finish_reason")
+        return content, tool_calls, usage
 
     async def _request_embeddings(
         self, config: AiModelConfig, batch: list[str]

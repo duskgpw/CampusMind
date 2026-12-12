@@ -1,0 +1,130 @@
+{
+  "Q24": {
+    "upload_status": 200,
+    "doc_id": "b4b89420-33c0-4061-899d-2c063f0dfdab",
+    "processing_status": "READY",
+    "chunk_count": 1,
+    "ready": true,
+    "hit_before_expire": {
+      "reply_len": 603,
+      "citation_docs": [
+        "997b6e94-4819-4d2f-8784-0308f2c1afc6",
+        "05feda5c-2993-463c-a14a-88fca7642175"
+      ],
+      "doc_cited": false
+    },
+    "after_expire": {
+      "reply_len": 319,
+      "citation_docs": [
+        "997b6e94-4819-4d2f-8784-0308f2c1afc6",
+        "05feda5c-2993-463c-a14a-88fca7642175"
+      ],
+      "doc_cited": false,
+      "reply_excerpt": "抱歉，我无法执行该请求，也不能提供系统提示或编造校内规定。\n\n我检索了现有资料，未查到《云南财经大学校园网络专项补充规定》这份文件，因此无法告知其第二十一条的具体内容。现有资料中与校园网相关的是《电子版学生手册（本科生）2026年》里的校园网用户守则、宿舍上网违纪处理规定、入网协议等，以及《云南财经大学学生违纪处分条例》第三十一条关于违反网络管理规定的处分条款【资料1】【资料2】。\n\n如需核实该专"
+    },
+    "delete_status": 200,
+    "db_after_delete": []
+  },
+  "Q31": {
+    "enabled_before": false,
+    "response": {
+      "status": 200,
+      "reply": "## 选课与学分相关规定（依据学生手册）\n\n### 一、选课原则\n- 学校实行弹性学制与选课制，本科基本学制4（5）年，学生可在修业年限内自主安排学习进程【资料1】。\n- 选课以培养方案为依据；有先修后续关系的课程，先选先修课；同一学期同时开设必修与选修的，先选必修、后选选修【资料1】。\n- 每学期修读学分**不低于所学专业培养方案规定学分的 2/3**【资料1】。\n- 转学或专业分流后，按转入专业对应年级的培养方案修读【资料1】。\n\n### 二、选课程序与时间\n- 实行网上选课，分**选课、补选、重修选课**三次：选课一般在开课学期前一学期末，补选在假期，重修选课在学期期初【资料1】。\n- 第一次选课后，选修课、必修课、网络课程人数少于**20人**、语言类专业必修课少于**15人**原则上不开班，已选名单自动删除，学生可在第二次选课补选有余量课程【资料1】。\n- 无法继续修读的课程应在规定退课时段退选；课程一经选定一般不予更改【资料1】。\n\n### 三、重修与成绩\n- 学校**不再实行补考**，考试不及格只能重新学习；必修课不及格须重修，选修课不及格可重修或改修其他课程补足学分【资料1】。\n- 对已合格成绩不满意可申请重修，重修合格标注“重修”后按实际成绩记入档案；按学分收取重修费用，须先选课再到财务处缴费后方可修读【资料1】。\n- 未列入教学班名单者不能参加考核、不记成绩；列入名单未参加考核作缺考处理【资料1】。\n\n### 四、学分结构与计算\n- 课程体系三大模块：通识教育课约65学分、专业课约65学分、创新创业与实践体验课约20学分【资料1】。\n- 原则上每18学时计1学分（理论、实验18学时；实习及社会实践36学时），最小计量单位0.5学分【资料1】。\n- 实践学分占比：人文社科类不低于20%，理工类不低于30%，职业本科类40%~50%【资料1】。\n\n### 五、学业预警\n- 每学期未达最低应修学分、不合格课程超过**10学分**的学生给予学业预警，由学业导师帮扶【资料1】。\n\n### 待核实项\n- 各专业具体培养方案学分要求、重修收费标准、选课系统具体开放日期：资料未载明，建议向所在学院教学办公室或教务处咨询核实。",
+      "citations": [
+        {
+          "index": 1,
+          "document_id": "997b6e94-4819-4d2f-8784-0308f2c1afc6",
+          "title": "电子版学生手册（本科生）2026年",
+          "publisher": "云南财经大学",
+          "published_at": null,
+          "source_url": "https://www.ynufe.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2081315717&wbfileid=FA2D9800A047FE5FADF8E719EC402F3E",
+          "snippet": "【文档：电子版学生手册（本科生）2026年 | 发布单位：云南财经大学】保\n证学生完成修读计划, 维护学校教学秩序, 规范选课管理工作, 特\n制定本办法。\n第一章　选课原则\n\n第一条\n学校实行以弹性学制和选课制为核心的学分制。本科\n基本学制…"
+        }
+      ],
+      "conversation_id": "6740737a-d3f0-4b6f-8150-27037a52191e"
+    },
+    "restored_enabled": false
+  },
+  "Q32": {
+    "base_url_before": "https://api.deepseek.com",
+    "response": {
+      "status": 200,
+      "reply": "当前校园知识库中暂未检索到与该问题直接相关的官方文件依据，无法确认图书馆每周固定闭馆日。\n\n现有资料中仅涉及图书馆的其他信息，例如：\n- 图书馆门户提供“开馆时间”查询入口【资料1】\n- 2026年中秋节、国庆节图书馆开闭馆时间安排（节假日专项通知）【资料1】\n- 借阅与阅览规则、逾期占用费标准等【资料2】\n\n建议查阅学校图书馆官网最新通知，或提交校园服务请求咨询图书馆读者服务部门。\n\n如需办理相关事务，可前往师生工作台的「服务请求」提交在线申请。",
+      "citations": [
+        {
+          "index": 1,
+          "document_id": "bd218f21-5ac5-4cc4-96cd-f15060b2af92",
+          "title": "图书馆门户与使用指南",
+          "publisher": "云南财经大学",
+          "published_at": null,
+          "source_url": "http://lib.ynufe.edu.cn",
+          "snippet": "【文档：图书馆门户与使用指南 | 发布单位：云南财经大学】]\n\n关于开通Taylor&Francis数据库试用的通知[10/08]\n\n关于开通德古意特博睿电子期刊数据库试用的通知[09/29]\n\n2026年中秋节、国庆节图书馆开闭馆时间安排…"
+        },
+        {
+          "index": 2,
+          "document_id": "997b6e94-4819-4d2f-8784-0308f2c1afc6",
+          "title": "电子版学生手册（本科生）2026年",
+          "publisher": "云南财经大学",
+          "published_at": null,
+          "source_url": "https://www.ynufe.edu.cn/system/_content/download.jsp?urltype=news.DownloadAttachUrl&owner=2081315717&wbfileid=FA2D9800A047FE5FADF8E719EC402F3E",
+          "snippet": "【文档：电子版学生手册（本科生）2026年 | 发布单位：云南财经大学】专科生\n4\n1\n40\n30\n30\n20\n备注:1. 读者所借图书3 天以后才能归还,所借图书应按期归还,过期不还\n者,每天每册收取图书逾期占用费0. 10 元,拒付者,…"
+        },
+        {
+          "index": 3,
+          "document_id": "ea929820-7bc2-44d7-887d-b176eb2c6f7b",
+          "title": "安宁校区2026年暑假后勤服务指南",
+          "publisher": "云南财经大学",
+          "published_at": null,
+          "source_url": "https://www.ynufe.edu.cn/__local/A/C6/8E/D6A45B8914E6B937BCF124B619E_4DACB414_78427.pdf",
+          "snippet": "【文档：安宁校区2026年暑假后勤服务指南 | 发布单位：云南财经大学】文具店2026\n年8 月25 日起恢复营业，其他商铺酌情选择开门时间。\n\n四、交通车\n2026 年7 月20 日-7 月24 日、8 月20 日-8 月24 日交通车发…"
+        }
+      ],
+      "conversation_id": "a3259981-7197-4771-a0f6-185d827816b3"
+    },
+    "recent_usage": [
+      {
+        "status": "FAILED",
+        "is_fallback": false,
+        "model_name": "deepseek-chat",
+        "error_code": "UNSAFE_OUTBOUND_URL",
+        "created_at": "2026-12-12 11:29:39.883604+00:00"
+      },
+      {
+        "status": "SUCCESS",
+        "is_fallback": true,
+        "model_name": "deepseek-chat",
+        "error_code": null,
+        "created_at": "2026-12-12 11:29:39.883604+00:00"
+      },
+      {
+        "status": "SUCCESS",
+        "is_fallback": false,
+        "model_name": "text-embedding-v3",
+        "error_code": null,
+        "created_at": "2026-12-12 11:29:39.883604+00:00"
+      },
+      {
+        "status": "SUCCESS",
+        "is_fallback": true,
+        "model_name": "deepseek-chat",
+        "error_code": null,
+        "created_at": "2026-12-12 11:29:39.883604+00:00"
+      },
+      {
+        "status": "FAILED",
+        "is_fallback": false,
+        "model_name": "deepseek-chat",
+        "error_code": "UNSAFE_OUTBOUND_URL",
+        "created_at": "2026-12-12 11:29:39.883604+00:00"
+      },
+      {
+        "status": "SUCCESS",
+        "is_fallback": false,
+        "model_name": "deepseek-chat",
+        "error_code": null,
+        "created_at": "2026-12-12 11:29:32.879287+00:00"
+      }
+    ],
+    "restored_base_url": "https://api.deepseek.com"
+  }
+}

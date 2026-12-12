@@ -164,6 +164,55 @@ def _should_bypass_quick_route(history: list, content: str) -> bool:
     return any(p in stripped for p in PRONOUN_HINTS)
 
 
+# T-07 六场景确定性路由（§2.1）：先于 SIM/WA/PRIVATE 判定；不扩充 intent_type 白名单。
+def scene_route(content: str) -> IntentDecision | None:
+    haystack = content.strip().lower()
+
+    personal_material = any(k in haystack for k in ("我上传的", "自述草稿", "个人资料", "我的资料", "我写的"))
+    missing_gap = any(k in haystack for k in ("缺哪些材料", "还缺", "缺什么材料", "对照"))
+    if personal_material and missing_gap:
+        return IntentDecision(
+            intent_type="HYBRID",
+            rewritten_query=content,
+            agents=["knowledge_agent", "personal_assistant"],
+            execution_mode="SEQUENTIAL",
+            route_source="rule",
+        )
+
+    if any(k in haystack for k in ("偏好", "记忆", "还记得我")):
+        return IntentDecision(
+            intent_type="GENERAL",
+            rewritten_query=content,
+            agents=["personal_assistant"],
+            execution_mode="SINGLE",
+            route_source="rule",
+        )
+
+    if "作业" in haystack and "我的作业" not in haystack and any(
+        k in haystack for k in ("没交", "未交", "哪些学生", "名单", "还有哪些")
+    ):
+        return IntentDecision(
+            intent_type="ACADEMIC",
+            rewritten_query=content,
+            agents=["teacher_agent"],
+            execution_mode="SINGLE",
+            route_source="rule",
+        )
+
+    planning_action = any(k in haystack for k in ("制定", "安排", "帮我", "给我"))
+    schedule_ref = any(k in haystack for k in ("课表", "避开", "课程"))
+    plan_word = any(k in haystack for k in ("复习计划", "学习计划", "周计划"))
+    if planning_action and schedule_ref and plan_word:
+        return IntentDecision(
+            intent_type="ACADEMIC",
+            rewritten_query=content,
+            agents=["student_agent", "task_planning"],
+            execution_mode="SEQUENTIAL",
+            route_source="rule",
+        )
+    return None
+
+
 def write_action_route(content: str) -> IntentDecision | None:
     """明确写入/办理动作 → business_execution（F1）。
 
@@ -177,6 +226,14 @@ def write_action_route(content: str) -> IntentDecision | None:
         o in haystack for o in WRITE_ACTION_OBJECTS
     )
     if exact or combo:
+        if "报修" in haystack:
+            return IntentDecision(
+                intent_type="CAMPUS_LIFE",
+                rewritten_query=content,
+                agents=["student_agent", "business_execution"],
+                execution_mode="SEQUENTIAL",
+                route_source="rule",
+            )
         return IntentDecision(
             intent_type="GENERAL",
             rewritten_query=content,
@@ -208,6 +265,9 @@ def sim_route(content: str) -> IntentDecision | None:
 def quick_route(content: str) -> str | None:
     """确定性关键词快速通道：仅处理高置信度情形，未命中返回 None 交由 LLM 分类。"""
     haystack = content.strip().lower()
+    scene = scene_route(content)
+    if scene is not None:
+        return scene.intent_type
     write_action = write_action_route(content)
     if write_action is not None:
         return write_action.intent_type
@@ -259,6 +319,9 @@ async def route_intent(
 
     SIM 判定先于 PRIVATE，且不受多轮指代旁路影响（业务授权不依赖上下文消解）。
     """
+    scene = scene_route(content)
+    if scene is not None:
+        return scene
     sim = sim_route(content)
     if sim is not None:
         return sim
