@@ -5,6 +5,7 @@ get_current_user 校验链：Bearer 解析 → decode JWT（过期/非法 → To
 （DISABLED → TokenRevokedError），确保吊销与禁用即时生效、权限变更即时生效。
 """
 
+import ipaddress
 import uuid
 
 from fastapi import Depends, Request
@@ -25,17 +26,70 @@ _TOKEN_BLACKLIST_PREFIX = "token_blacklist:"
 _USER_REVOKED_PREFIX = "user_revoked:"
 
 
+def _trusted_proxy_networks() -> list[ipaddress._BaseNetwork]:
+    """将 settings.TRUSTED_PROXY_CIDRS 解析为网段列表（忽略非法项）。"""
+    networks: list[ipaddress._BaseNetwork] = []
+    for raw in settings.TRUSTED_PROXY_CIDRS.split(","):
+        candidate = raw.strip()
+        if not candidate:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(candidate, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _normalize_ip(value: str | None) -> str | None:
+    """校验并规范化单个 IP；非法或空返回 None。"""
+    if not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(ip_str: str, networks: list[ipaddress._BaseNetwork]) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(ip.version == net.version and ip in net for net in networks)
+
+
 def get_client_ip(request: Request) -> str:
-    """提取客户端真实 IP：反代场景优先取 X-Forwarded-For 首跳或 X-Real-IP。"""
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        first_ip = xff.split(",")[0].strip()
-        if first_ip:
-            return first_ip
-    xri = request.headers.get("x-real-ip")
-    if xri and xri.strip():
-        return xri.strip()
-    return request.client.host if request.client else "unknown"
+    """提取客户端真实 IP，仅信任可信代理链上的转发头。
+
+    仅当直连对端（request.client.host）落在 TRUSTED_PROXY_CIDRS 内时才采信
+    X-Forwarded-For / X-Real-IP；否则忽略可伪造的转发头，避免绕过限流或污染审计。
+    可信链下取 X-Forwarded-For 从右向左第一个非可信跳为真实客户端；任何 IP 校验
+    失败均回退直连地址。返回值长度不超过 45（IPv6 文本上限）。
+    """
+    direct_host = request.client.host if request.client else None
+    direct_ip = _normalize_ip(direct_host)
+    networks = _trusted_proxy_networks()
+
+    if direct_ip is not None and _is_trusted_proxy(direct_ip, networks):
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            hops = [hop.strip() for hop in xff.split(",") if hop.strip()]
+            for hop in reversed(hops):
+                normalized = _normalize_ip(hop)
+                if normalized is None or _is_trusted_proxy(normalized, networks):
+                    continue
+                return normalized[:45]
+            # 全部跳均落在可信网段：退化为最左（原始客户端）跳
+            leftmost = _normalize_ip(hops[0]) if hops else None
+            if leftmost is not None:
+                return leftmost[:45]
+        xri = _normalize_ip(request.headers.get("x-real-ip"))
+        if xri is not None:
+            return xri[:45]
+
+    if direct_ip is not None:
+        return direct_ip[:45]
+    return "unknown"
 
 
 def _is_token_revoked_by_marker(revoked_raw: str, *, jti: str, claims: dict) -> bool:

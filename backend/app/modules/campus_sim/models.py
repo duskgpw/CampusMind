@@ -4,6 +4,10 @@
 business_* 的 task_id 为对 personal_tasks 的可空弱关联，按 R3-26 不声明外键；
 个人档案 class_id → sim_classes 外键由迁移 0004 补建，不进本模块。
 状态类列一律小写；非状态分类（notice_type/app_type）沿用大写值域。
+
+`is_mock_data` 的 Python 端默认值为 False（P0-03：真实写入默认真实数据，演示行仅由
+`seed_v11_demo` 显式写 True）；`server_default="true"` 保留以与迁移 0004 的既有 DDL
+保持一致，避免无迁移的模型/库结构漂移——真实写入路径均由 ORM 显式生成该列值。
 """
 
 import uuid
@@ -57,7 +61,7 @@ class SimClass(Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -103,7 +107,7 @@ class SimCourse(Base):
     location: Mapped[str | None] = mapped_column(String(128), nullable=True)
     credits: Mapped[Decimal | None] = mapped_column(Numeric(3, 1), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -144,7 +148,7 @@ class SimCourseEnrollment(Base):
         String(20), nullable=False, default="enrolled", server_default="enrolled"
     )  # enrolled / dropped / completed
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -172,7 +176,7 @@ class SimExam(Base):
     location: Mapped[str | None] = mapped_column(String(128), nullable=True)
     seat_rule: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -212,7 +216,7 @@ class SimGrade(Base):
     gpa_point: Mapped[Decimal | None] = mapped_column(Numeric(3, 2), nullable=True)
     credit_earned: Mapped[Decimal | None] = mapped_column(Numeric(3, 1), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -251,7 +255,7 @@ class BusinessAssignment(Base):
         String(16), nullable=False, default="open", server_default="open"
     )  # open / closed
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -294,7 +298,7 @@ class BusinessAssignmentSubmission(Base):
     score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -343,7 +347,7 @@ class BusinessRepairOrder(Base):
     task_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -404,7 +408,7 @@ class BusinessNotification(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -482,7 +486,7 @@ class BusinessApplication(Base):
     task_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_mock_data: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

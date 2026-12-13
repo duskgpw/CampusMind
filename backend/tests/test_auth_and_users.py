@@ -1,9 +1,11 @@
 """认证与用户管理测试（R11）：注册防提权、禁用/角色变更即时吊销、RBAC 守卫、
-末位管理员保护、管理员重置密码。"""
+末位管理员保护、管理员重置密码、复启用不复活旧会话。"""
 
 
 import pytest
 
+from app.core.config import settings
+from app.core.redis import get_redis
 from app.core.security import create_access_token
 from tests.conftest import (
     TEST_PASSWORD,
@@ -177,3 +179,61 @@ async def test_role_change_and_reset_allow_relogin_while_revoking_old_token(clie
 
     after_reset_headers = await login_headers(client, "relogin@test.edu", password=temp_pw)
     assert (await client.get("/api/v1/users/me", headers=after_reset_headers)).status_code == 200
+
+async def test_reenable_does_not_resurrect_old_token(client, db_session):
+    user = await insert_user(db_session, email="reenable@test.edu", role="STUDENT")
+    old_headers = await login_headers(client, "reenable@test.edu")
+    _, admin_h = await admin_headers(db_session)
+
+    resp = await client.patch(
+        f"/api/v1/admin/users/{user.id}/status",
+        json={"status": "DISABLED"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200
+    assert (await client.get("/api/v1/users/me", headers=old_headers)).status_code == 401
+
+    resp = await client.patch(
+        f"/api/v1/admin/users/{user.id}/status",
+        json={"status": "ACTIVE"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200
+
+    # 禁用前签发的 token 在复启用后仍然无效（吊销标记被覆盖为新时间戳而非删除）
+    assert (await client.get("/api/v1/users/me", headers=old_headers)).status_code == 401
+
+    new_headers = await login_headers(client, "reenable@test.edu")
+    assert (await client.get("/api/v1/users/me", headers=new_headers)).status_code == 200
+
+
+async def test_reenable_revocation_marker_is_monotonic_with_ttl_bound_to_jwt_expiry(
+    client, db_session
+):
+    user = await insert_user(db_session, email="reenable-ttl@test.edu", role="STUDENT")
+    await login_headers(client, "reenable-ttl@test.edu")
+    _, admin_h = await admin_headers(db_session)
+    redis = get_redis()
+    key = f"user_revoked:{user.id}"
+
+    resp = await client.patch(
+        f"/api/v1/admin/users/{user.id}/status",
+        json={"status": "DISABLED"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200
+    disabled_ns = int((await redis.get(key)).split(":")[0])
+
+    resp = await client.patch(
+        f"/api/v1/admin/users/{user.id}/status",
+        json={"status": "ACTIVE"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200
+    raw = await redis.get(key)
+    assert raw is not None
+    assert int(raw.split(":")[0]) > disabled_ns
+
+    expected_ttl = settings.ACCESS_TOKEN_EXPIRE_HOURS * 3600
+    ttl = await redis.ttl(key)
+    assert expected_ttl - 5 <= ttl <= expected_ttl

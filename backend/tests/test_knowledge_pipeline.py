@@ -1,20 +1,32 @@
 """知识库管线测试（R11）：全格式解析 READY、扫描件防呆、双重状态过滤、删除级联清盘。"""
 
 import os
+import struct
 import uuid as uuid_lib
+import zipfile
 from datetime import datetime
 from io import BytesIO
 
 import fitz
+import httpx
 import pytest
 from docx import Document as DocxDocument
 from sqlalchemy import select
 
 from app.common.exceptions import FileTooLargeError
+from app.core import net_guard
 from app.core.config import settings
+from app.core.net_guard import UnsafeUrlError
+from app.core.security import encrypt_api_key
 from app.models import KnowledgeChunk, KnowledgeDocument, Tenant
+from app.modules.ai_gateway import gateway as gateway_module
+from app.modules.ai_gateway.service import AiModelConfigService
 from app.modules.knowledge import parsers
-from app.modules.knowledge.parsers import DocxArchiveTooLargeError
+from app.modules.knowledge.parsers import (
+    DocxArchiveTooLargeError,
+    InvalidContentTypeError,
+    PdfPageLimitExceededError,
+)
 from app.modules.knowledge.retriever import KnowledgeRetriever
 from app.modules.knowledge.service import read_upload_limited
 from app.modules.knowledge.tasks import _RETRY_LIMIT, process_document
@@ -276,3 +288,117 @@ async def test_oversized_docx_marks_failed_not_oom(client, db_session, mock_llm,
     await process_document({"job_try": _RETRY_LIMIT}, str(doc["id"]))
     refreshed = await _load_document(db_session, doc["id"])
     assert refreshed.processing_status == "FAILED"
+
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buf.getvalue()
+
+
+def _forge_declared_uncompressed_size(payload: bytes) -> bytes:
+    """把中央目录声明的解压后大小改为 0，模拟伪造 file_size 的 ZIP 炸弹。"""
+    buf = bytearray(payload)
+    central = buf.find(b"PK\x01\x02")
+    assert central != -1, "未找到 ZIP 中央目录"
+    struct.pack_into("<I", buf, central + 24, 0)
+    return bytes(buf)
+
+
+def test_docx_requires_core_ooxml_part(tmp_path):
+    """缺少 word/document.xml 的 ZIP 不是有效 Word 文档，应拒绝处理。"""
+    path = tmp_path / "no-main-part.docx"
+    path.write_bytes(_zip_bytes({"[Content_Types].xml": b"<Types/>", "docProps/app.xml": b"<x/>"}))
+    with pytest.raises(InvalidContentTypeError):
+        parsers.extract_pages(path, "docx")
+
+
+def test_forged_docx_zip_bomb_blocked_by_streamed_bytes(tmp_path, monkeypatch):
+    """伪造中央目录解压大小无法绕过校验：声明值与实际数据不一致的归档一律拦截。
+
+    声明 0 字节的条目会骗过基于 ``entry.file_size`` 的求和判定；实际逐条读取时
+    必须中断（体积超限）或按损坏归档拒绝，而不是静默继续解压。
+    """
+    payload = _zip_bytes({"word/document.xml": b"x" * 5000})
+    path = tmp_path / "forged-bomb.docx"
+    path.write_bytes(_forge_declared_uncompressed_size(payload))
+    with zipfile.ZipFile(path) as archive:
+        assert archive.infolist()[0].file_size == 0  # 声明值可骗过基于 file_size 的判定
+
+    monkeypatch.setattr(parsers, "_MAX_DOCX_UNCOMPRESSED_BYTES", 1024)
+    with pytest.raises((DocxArchiveTooLargeError, InvalidContentTypeError)) as excinfo:
+        parsers.extract_pages(path, "docx")
+    assert str(excinfo.value)
+
+
+def test_pdf_over_page_limit_rejected(tmp_path, monkeypatch):
+    """PDF 页数超过上限时在逐页提取前拒绝，避免超长文档耗尽资源。"""
+    path = tmp_path / "many-pages.pdf"
+    path.write_bytes(_pdf_bytes(["page text"] * 5))
+    monkeypatch.setattr(parsers, "_MAX_PDF_PAGES", 3)
+    with pytest.raises(PdfPageLimitExceededError):
+        parsers.extract_pages(path, "pdf")
+
+
+async def test_docx_bomb_marks_failed_without_retry_on_first_attempt(
+    client, db_session, mock_llm, monkeypatch
+):
+    """格式/体积异常是确定性失败：首次投递（job_try=1）即 FAILED，不再抛 Retry。"""
+    monkeypatch.setattr(parsers, "_MAX_DOCX_UNCOMPRESSED_BYTES", 1024)
+    _, admin_h = await admin_headers(db_session)
+    doc = await upload_knowledge_document(
+        client, admin_h, filename="bomb.docx", content=_docx_bytes(["z" * 5000])
+    )
+    await process_document({"job_try": 1}, str(doc["id"]))
+    refreshed = await _load_document(db_session, doc["id"])
+    assert refreshed.processing_status == "FAILED"
+    assert "压缩炸弹" in (refreshed.error_message or "")
+
+
+def test_net_guard_blocks_nat64_addresses():
+    """NAT64 64:ff9b::/96 可内嵌 IPv4，必须显式拦截（防绕过 SSRF 防护）。"""
+    assert net_guard._is_safe_ip("64:ff9b::1.2.3.4") is False
+    with pytest.raises(UnsafeUrlError):
+        net_guard.assert_safe_base_url("http://[64:ff9b::a00:1]/v1")
+
+
+def test_net_guard_env_prod_check_is_case_insensitive(monkeypatch):
+    """ENV 判断统一小写：'PROD' 与 'prod' 同等忽略放行名单。"""
+    monkeypatch.setenv("NET_GUARD_ALLOW_HOSTS", "api.example.com")
+    monkeypatch.setattr(settings, "ENV", "PROD")
+    assert net_guard._allowlisted_hosts() == set()
+    monkeypatch.setattr(settings, "ENV", "dev")
+    assert net_guard._allowlisted_hosts() == {"api.example.com"}
+
+
+async def test_test_config_stops_reading_oversized_upstream_body(db_session, monkeypatch):
+    """上游连通性探测以流式限额读取响应体，超限返回失败而非整包读入内存。"""
+    monkeypatch.setattr(gateway_module, "MAX_RESPONSE_BYTES", 1024)
+
+    class _FakeConfig:
+        encrypted_api_key = encrypt_api_key("sk-test")
+        model_type = "CHAT"
+        model_name = "fake-chat"
+        base_url = "https://api.example.com/v1"
+
+    async def fake_get_config(self, tenant_id: str, config_id: str):
+        return _FakeConfig()
+
+    async def fake_prepare_safe_request(method, url, *, headers, json=None, timeout, transport=None):
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, content=b"x" * 4096)
+            )
+        )
+        request = client.build_request(method, url, json=json, headers=headers, timeout=timeout)
+        return client, request
+
+    monkeypatch.setattr(AiModelConfigService, "get_config", fake_get_config)
+    monkeypatch.setattr(net_guard, "prepare_safe_request", fake_prepare_safe_request)
+
+    result = await AiModelConfigService(db_session).test_config(
+        tenant_id=str(uuid_lib.uuid4()), config_id=str(uuid_lib.uuid4())
+    )
+    assert result["success"] is False
+    assert "超限" in result["message"]

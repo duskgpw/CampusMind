@@ -72,6 +72,12 @@ async def login(
     await enforce_rate_limit(
         redis, f"rl:auth:login:{_client_ip(request)}", AUTH_RATE_LIMIT_PER_MINUTE
     )
+    # 账号维度分钟级限流：防止分布式/轮换 IP 对同一账号的撞库与暴力枚举（同一 email 第 11 次即 429）
+    await enforce_rate_limit(
+        redis,
+        f"rl:auth:login:email:{payload.email.strip().lower()}",
+        AUTH_RATE_LIMIT_PER_MINUTE,
+    )
     user = await service.authenticate_user(
         session, tenant_id=tenant.id, email=payload.email, password=payload.password
     )

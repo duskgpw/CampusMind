@@ -26,6 +26,9 @@ from app.core.config import settings
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _METADATA_IPS = frozenset({"169.254.169.254", "fd00:ec2::254"})
+# NAT64 映射段：64:ff9b::/96 直接把内嵌 IPv4 暴露给 IPv6 客户端，
+# 部分运行环境的 is_global 判定不会拦截，需显式阻断以免绕过 SSRF 防护。
+_NAT64_PREFIX = ipaddress.ip_network("64:ff9b::/96")
 _BLOCKED_HOSTNAMES = frozenset(
     {
         "localhost",
@@ -64,7 +67,7 @@ def _normalize_host(host: str) -> str:
 def _allowlisted_hosts() -> set[str]:
     # 仅测试/私有开发基础设施使用的显式放行名单；生产环境一律忽略，保证回环/私网阻断
     raw = os.environ.get("NET_GUARD_ALLOW_HOSTS", "")
-    if not raw or settings.ENV == "prod":
+    if not raw or (settings.ENV or "").lower() == "prod":
         return set()
     return {item.strip().lower() for item in raw.split(",") if item.strip()}
 
@@ -73,6 +76,8 @@ def _is_safe_ip(ip_str: str) -> bool:
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
+        return False
+    if ip.version == 6 and ip in _NAT64_PREFIX:
         return False
     # IPv4-mapped IPv6（::ffff:a.b.c.d）的 is_global 判定不可靠，先归一化为 IPv4 再校验
     mapped = getattr(ip, "ipv4_mapped", None)

@@ -15,12 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.exceptions import BadRequestError, NotFoundError
+from app.common.exceptions import AiProviderUnavailableError, BadRequestError, NotFoundError
 from app.core import net_guard
 from app.core.config import settings
 from app.core.net_guard import UnsafeUrlError
 from app.core.security import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.models import AiModelConfig, User
+from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.audit.service import AuditService
 
 _FIRST_PACKET_TIMEOUT_SECONDS = 8.0
@@ -226,7 +227,19 @@ class AiModelConfigService:
             }
         try:
             async with client:
-                response = await client.send(request)
+                # 以流式方式发送并限额读取响应体：连通性探测只需状态码，避免异常上游
+                # 返回超大响应体时把整个内容读入内存（复用网关 8MiB 上限）。
+                response = await client.send(request, stream=True)
+                try:
+                    await LLMGateway._read_limited_body(response)
+                finally:
+                    await response.aclose()
+        except AiProviderUnavailableError as exc:
+            return {
+                "success": False,
+                "latency_ms": self._elapsed_ms(start),
+                "message": f"上游响应体超限：{exc}",
+            }
         except httpx.HTTPError as exc:
             return {
                 "success": False,

@@ -42,8 +42,16 @@ class Settings(BaseSettings):
     # V1.1 演示账号（student1..5/teacher1..3@ynufe.edu.cn）的统一初始密码，供
     # seed-v11-demo 与演示环境重置使用；仅作用于演示数据，生产环境应覆盖
     V11_DEMO_PASSWORD: str = "Demo@12345"
+    # 演示环境重置端点开关（P0-03）：默认关闭；ENV=prod 时无论取值一律禁用
+    ENABLE_DEMO_RESET: bool = False
     UPLOAD_DIR: str = "/storage/uploads"
     MAX_UPLOAD_MB: int = 20
+    # 可信反向代理网段（逗号分隔的 CIDR）：仅当直连对端在此网段内才采信
+    # X-Forwarded-For / X-Real-IP，避免客户端伪造转发头绕过 IP 限流或污染审计 IP。
+    # 默认覆盖环回与 RFC1918 内网（容器网桥、本机反代）。
+    TRUSTED_PROXY_CIDRS: str = (
+        "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    )
     INITIAL_ADMIN_EMAIL: str | None = None
     INITIAL_ADMIN_PASSWORD: str | None = None
 

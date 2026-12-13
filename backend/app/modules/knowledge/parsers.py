@@ -20,6 +20,12 @@ _SCANNED_MIN_CHARS_PER_PAGE = 20
 # DOCX 是 ZIP 容器：解析前校验条目数与解压总量，防 ZIP 炸弹在 worker 内 OOM（S-M12）。
 _MAX_DOCX_ENTRIES = 1000
 _MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+_DOCX_STREAM_CHUNK_BYTES = 64 * 1024
+# OOXML 有效性：Word 文档必须包含主文档部件。
+_DOCX_MAIN_PART = "word/document.xml"
+
+# PDF 页数上限：防超长文档在逐页提取时耗尽内存/CPU。
+_MAX_PDF_PAGES = 2000
 
 # 扩展名 → 文件头签名（magic bytes），用于扩展名+内容双校验（S-M11）。
 _MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
@@ -60,6 +66,10 @@ class InvalidContentTypeError(ValueError):
 
 class DocxArchiveTooLargeError(ValueError):
     """DOCX（ZIP）解压总量或条目数超过上限。"""
+
+
+class PdfPageLimitExceededError(ValueError):
+    """PDF 页数超过解析上限。"""
 
 
 def validate_magic_bytes(data: bytes, file_ext: str) -> None:
@@ -103,13 +113,21 @@ def clean_text(raw: str) -> str:
 def _extract_pdf(path: Path) -> list[PageContent]:
     pages: list[PageContent] = []
     with fitz.open(str(path)) as doc:
+        if doc.page_count > _MAX_PDF_PAGES:
+            raise PdfPageLimitExceededError(
+                f"PDF 页数（{doc.page_count}）超过上限（{_MAX_PDF_PAGES}），已判定处理失败"
+            )
         for page_no, page in enumerate(doc, start=1):
             pages.append(PageContent(page_number=page_no, text=page.get_text("text")))
     return pages
 
 
 def _assert_docx_limits(path: Path) -> None:
-    """解析前读取 ZIP 中央目录，限制条目数与解压总量，避免解压时 OOM（S-M12）。"""
+    """解析前校验 OOXML 核心条目并按实际解压字节流式累计（S-M12）。
+
+    只信任实际解压出的字节数，不依赖中央目录声明的 ``entry.file_size``：
+    伪造该字段的 ZIP 炸弹仍会在累计超过上限时被中断。
+    """
     try:
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
@@ -118,11 +136,24 @@ def _assert_docx_limits(path: Path) -> None:
                     f"DOCX 内部条目数（{len(entries)}）超过上限（{_MAX_DOCX_ENTRIES}），"
                     "疑似异常压缩包，已判定处理失败"
                 )
-            total = sum(entry.file_size for entry in entries)
-            if total > _MAX_DOCX_UNCOMPRESSED_BYTES:
-                raise DocxArchiveTooLargeError(
-                    "DOCX 解压后体积超过上限，疑似压缩炸弹，已判定处理失败"
+            if _DOCX_MAIN_PART not in {entry.filename for entry in entries}:
+                raise InvalidContentTypeError(
+                    f"DOCX 缺少 {_DOCX_MAIN_PART} 核心条目，不是有效的 Word 文档，已拒绝处理"
                 )
+            total = 0
+            for entry in entries:
+                if entry.is_dir():
+                    continue
+                with archive.open(entry) as stream:
+                    while True:
+                        chunk = stream.read(_DOCX_STREAM_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > _MAX_DOCX_UNCOMPRESSED_BYTES:
+                            raise DocxArchiveTooLargeError(
+                                "DOCX 解压后体积超过上限，疑似压缩炸弹，已判定处理失败"
+                            )
     except zipfile.BadZipFile as exc:
         raise InvalidContentTypeError(
             "DOCX 文件已损坏或不是有效的 Office 文档"

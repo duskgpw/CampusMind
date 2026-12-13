@@ -168,14 +168,19 @@ async def _check_redis() -> bool:
 
 
 @app.get("/api/v1/health")
-async def health() -> dict:
+async def health() -> JSONResponse:
     db_ok = await _check_db()
     redis_ok = await _check_redis()
-    return {
-        "status": "healthy" if db_ok and redis_ok else "degraded",
-        "db": "up" if db_ok else "down",
-        "redis": "up" if redis_ok else "down",
-    }
+    healthy = db_ok and redis_ok
+    # P0-04：任一依赖不可用即 503，容器健康检查与反代据此摘除实例
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={
+            "status": "healthy" if healthy else "degraded",
+            "db": "up" if db_ok else "down",
+            "redis": "up" if redis_ok else "down",
+        },
+    )
 
 
 # ==== 模块 router 装配（T11 按 C-ROUTER-WIRING@1 顺序，tenant_router 首位）====
@@ -206,4 +211,6 @@ app.include_router(personal_notification_router)  # /api/v1/personal/notificatio
 app.include_router(student_router)  # /api/v1/student
 app.include_router(teacher_router)  # /api/v1/teacher
 app.include_router(admin_personal_router)  # /api/v1/admin（personal-profiles / personal-tasks）
-app.include_router(demo_router)  # /api/v1/admin/demo-env/reset
+# P0-03：生产默认不暴露演示重置路由（端点内另有 ENV/ENABLE_DEMO_RESET 守卫）
+if settings.ENV != "prod":
+    app.include_router(demo_router)  # /api/v1/admin/demo-env/reset

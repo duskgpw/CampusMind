@@ -50,6 +50,10 @@ services:
     restart: unless-stopped
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     env_file: .env
+    environment:
+      # P0-03：生产一律不挂载演示重置路由，且开关强制关闭（不受 .env 取值影响）
+      ENV: prod
+      ENABLE_DEMO_RESET: "false"
     # Caddy 方案下 api 无需对外暴露；此回环地址映射仅供 nginx 备选方案与宿主排障使用
     ports:
       - "127.0.0.1:8000:8000"

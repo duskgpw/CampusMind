@@ -2,7 +2,7 @@
 
 管理写操作事务边界（design.md §2.3 #7）：单事务 UPDATE users + AuditService.log
 （审计不自行 commit）；Redis 吊销键写于事务提交后，Redis 失败仅记日志不回滚
-（TTL 24h 兜底）。
+（TTL 跟随 JWT 有效期兜底）。
 """
 
 import asyncio
@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import BadRequestError
+from app.core.config import settings
 from app.core.security import hash_password, next_monotonic_ns, verify_password
 from app.models import User
 from app.modules.audit.service import AuditService
@@ -26,8 +27,9 @@ from app.modules.users.schemas import MeResponse, QuotaSummaryOut
 
 logger = logging.getLogger(__name__)
 
-# 吊销键 user_revoked:{user_id} 的 TTL（C-SECURITY@1）
-REVOCATION_TTL_SECONDS = 24 * 3600
+# 吊销键 user_revoked:{user_id} 的 TTL（C-SECURITY@1）：与 JWT 有效期联动，
+# 标记存续期间任何仍可校验通过的旧 token 都会被拒。
+REVOCATION_TTL_SECONDS = max(1, settings.ACCESS_TOKEN_EXPIRE_HOURS * 3600)
 _TEMP_PASSWORD_LENGTH = 12
 _TEMP_PASSWORD_ALPHABET = string.ascii_letters + string.digits
 
@@ -64,9 +66,7 @@ async def change_own_password(
     user.must_change_password = False
     await session.commit()
     if redis is not None:
-        await _write_revocation_key(
-            redis, user.id, revoke=True, exempt_jti=current_jti
-        )
+        await _write_revocation_marker(redis, user.id, exempt_jti=current_jti)
 
 
 async def build_me_response(session: AsyncSession, redis: Redis, user: User) -> MeResponse:
@@ -182,7 +182,11 @@ async def change_user_status(
     new_status: str,
     ip_address: str | None,
 ) -> None:
-    """启用/禁用账号：禁止禁用自己；末位有效 ADMIN 不可禁用；提交后写/清 Redis 吊销键。"""
+    """启用/禁用账号：禁止禁用自己；末位有效 ADMIN 不可禁用；提交后写 Redis 吊销标记。
+
+    复启用同样写入更新（更大）的单调纳秒标记而非删除，禁用前签发的旧 JWT 因
+    iat_ns 小于新标记继续被拒，避免"复活"旧会话。
+    """
     if new_status == "DISABLED" and target.id == actor.id:
         raise BadRequestError("不能禁用自己")
     if new_status == "DISABLED" and target.role == "ADMIN" and target.status == "ACTIVE":
@@ -200,7 +204,7 @@ async def change_user_status(
         ip_address=ip_address,
     )
     await session.commit()
-    await _write_revocation_key(redis, target.id, revoke=new_status == "DISABLED")
+    await _write_revocation_marker(redis, target.id)
 
 
 async def change_user_role(
@@ -228,7 +232,7 @@ async def change_user_role(
     )
     await session.commit()
     # 角色变更即时吊销目标用户会话（R1）
-    await _write_revocation_key(redis, target.id, revoke=True)
+    await _write_revocation_marker(redis, target.id)
 
 
 async def reset_user_password(
@@ -254,7 +258,7 @@ async def reset_user_password(
     )
     await session.commit()
     if redis is not None:
-        await _write_revocation_key(redis, target.id, revoke=True)
+        await _write_revocation_marker(redis, target.id)
     return temp_password
 
 
@@ -274,24 +278,27 @@ async def _count_active_admins(session: AsyncSession, tenant_id: uuid.UUID) -> i
     return len(admin_ids)
 
 
-async def _write_revocation_key(
+async def _write_revocation_marker(
     redis: Redis,
     user_id: uuid.UUID,
     *,
-    revoke: bool,
     exempt_jti: str | None = None,
 ) -> None:
-    """吊销键写于事务提交后（design.md §2.3 #7）；存储单调纳秒时间戳，支持重置/改角色后重新登录立即恢复。"""
+    """吊销键写于事务提交后（design.md §2.3 #7）：始终写入单调纳秒时间戳。
+
+    覆盖更早的标记（含复启用场景），使此前签发的 token 因 iat_ns 更小而继续失效；
+    之后重新登录的新 token iat_ns 更大，立即可用。exempt_jti 用于改密时保留当前会话。
+    """
     try:
         key = f"user_revoked:{user_id}"
-        if revoke:
-            marker = f"{next_monotonic_ns()}:{exempt_jti}" if exempt_jti else str(next_monotonic_ns())
-            await redis.set(key, marker, ex=REVOCATION_TTL_SECONDS)
-        else:
-            await redis.delete(key)
+        marker = f"{next_monotonic_ns()}:{exempt_jti}" if exempt_jti else str(next_monotonic_ns())
+        await redis.set(key, marker, ex=REVOCATION_TTL_SECONDS)
     except Exception:
         logger.warning(
-            "user_revoked 键写入失败 user_id=%s（依赖 TTL 24h 兜底）", user_id, exc_info=True
+            "user_revoked 键写入失败 user_id=%s（依赖 TTL %ss 兜底）",
+            user_id,
+            REVOCATION_TTL_SECONDS,
+            exc_info=True,
         )
 
 

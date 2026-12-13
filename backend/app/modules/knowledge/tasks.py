@@ -23,6 +23,9 @@ from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.knowledge.chunker import chunk_document
 from app.modules.knowledge.parsers import (
     SCANNED_DOC_MESSAGE,
+    DocxArchiveTooLargeError,
+    InvalidContentTypeError,
+    PdfPageLimitExceededError,
     detect_scanned,
     extract_pages,
 )
@@ -30,6 +33,12 @@ from app.modules.knowledge.parsers import (
 logger = logging.getLogger("app.knowledge.tasks")
 
 _RETRY_LIMIT = 3
+# 格式/体积类异常是确定性失败：重试不会改变结果，直接 FAILED，避免无谓占用 worker。
+_NON_RETRYABLE_ERRORS = (
+    InvalidContentTypeError,
+    DocxArchiveTooLargeError,
+    PdfPageLimitExceededError,
+)
 
 _arq_pool = None
 
@@ -130,6 +139,13 @@ async def process_document(ctx: dict, document_id: str) -> None:
         logger.info(
             "process_document: 完成 document_id=%s chunks=%d", document_id, len(chunks)
         )
+    except _NON_RETRYABLE_ERRORS as exc:
+        logger.warning(
+            "process_document: 格式/体积校验未通过，直接判定失败 document_id=%s reason=%s",
+            document_id,
+            exc,
+        )
+        await _mark_failed(document_id, str(exc) or "文件格式校验未通过，已判定处理失败")
     except Exception:
         job_try = int(ctx.get("job_try", 1))
         if job_try >= _RETRY_LIMIT:

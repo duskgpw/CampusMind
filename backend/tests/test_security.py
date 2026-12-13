@@ -143,3 +143,71 @@ async def test_invalid_token_rejected(client):
         "/api/v1/users/me", headers=bearer("not-a-real-token")
     )
     assert resp.status_code == 401
+
+# ---------- 可信代理解析（XFF 伪造防护） ----------
+
+
+class _FakeClient:
+    def __init__(self, host):
+        self.host = host
+
+
+class _FakeRequest:
+    def __init__(self, host, headers=None):
+        self.client = _FakeClient(host) if host is not None else None
+        self.headers = headers or {}
+
+
+def test_get_client_ip_ignores_forged_xff_from_untrusted_direct():
+    from app.common.deps import get_client_ip
+
+    # 直连对端为公网地址（不在可信网段），伪造的 XFF 必须被忽略
+    req = _FakeRequest("203.0.113.5", {"x-forwarded-for": "1.2.3.4"})
+    assert get_client_ip(req) == "203.0.113.5"
+
+
+def test_get_client_ip_trusted_chain_takes_rightmost_untrusted_hop():
+    from app.common.deps import get_client_ip
+
+    # 直连为可信反代 127.0.0.1；链路 "客户端, 内网代理" 取右侧第一个非可信跳
+    req = _FakeRequest("127.0.0.1", {"x-forwarded-for": "1.2.3.4, 10.0.0.5"})
+    assert get_client_ip(req) == "1.2.3.4"
+
+
+def test_get_client_ip_invalid_header_falls_back_to_direct():
+    from app.common.deps import get_client_ip
+
+    # 可信链下但 XFF 非法，回退直连地址
+    req = _FakeRequest("127.0.0.1", {"x-forwarded-for": "not-an-ip"})
+    assert get_client_ip(req) == "127.0.0.1"
+
+
+def test_get_client_ip_returns_within_45_chars():
+    from app.common.deps import get_client_ip
+
+    ipv6 = "2001:0db8:85a3:0000:0000:8a2e:0370:7334"
+    req = _FakeRequest("127.0.0.1", {"x-forwarded-for": ipv6})
+    result = get_client_ip(req)
+    assert result == str(__import__("ipaddress").ip_address(ipv6))
+    assert len(result) <= 45
+
+
+# ---------- 登录账号维度限流（同 email 第 11 次 → 429） ----------
+
+
+async def test_login_account_rate_limit_returns_429(client):
+    email = "bruteforce@test.edu"
+    await register_user(client, email)
+
+    statuses = []
+    for i in range(11):
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "WrongPass999"},
+            # 每请求轮换来源 IP，隔离 IP 维度限流，专门验证账号维度限流
+            headers={"x-forwarded-for": f"203.0.113.{i + 1}"},
+        )
+        statuses.append(resp.status_code)
+
+    assert statuses[:10] == [401] * 10
+    assert statuses[10] == 429

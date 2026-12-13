@@ -4,6 +4,11 @@
 # 证书：公网域名自动经 ACME(Let's Encrypt) 签发与续期；localhost 使用内部自签 CA
 
 {$SITE_DOMAIN} {
+	# 请求体上限 25MB（与后端 MAX_UPLOAD_MB=20 留出多部分编码/表单开销余量）
+	request_body {
+		max_size 25MB
+	}
+
 	# 安全响应头（HSTS 仅在 HTTPS 生效）
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -19,13 +24,16 @@
 	handle @sse {
 		reverse_proxy api:8000 {
 			flush_interval -1
+			header_up X-Real-IP {remote_host}
 		}
 	}
 
 	# 其余 API：gzip 压缩 + 常规反代
 	handle /api/* {
 		encode gzip
-		reverse_proxy api:8000
+		reverse_proxy api:8000 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	# SPA：静态资源 + 前端路由回退 index.html

@@ -1334,6 +1334,8 @@ async def publish_class_notice_in_tx(
         "status": "published",
         "idempotency_key": idem_key,
         "published_at": published_at,
+        # P0-03：真实写工具产出真实数据，禁止被演示重置按 is_mock_data=true 清理
+        "is_mock_data": False,
     }
     stmt = (
         pg_insert(BusinessNotification)
@@ -1472,6 +1474,7 @@ async def submit_repair_order_in_tx(
                         contact_phone=_clip(payload.get("contact_phone"), 32) or None,
                         status="submitted",
                         idempotency_key=idem_key,
+                        is_mock_data=False,
                     )
                     .on_conflict_do_nothing(
                         index_elements=["tenant_id", "idempotency_key"],
@@ -1538,6 +1541,7 @@ async def apply_scholarship_in_tx(
             eligibility_result=eligibility if isinstance(eligibility, Mapping) else {},
             status="submitted",
             idempotency_key=idem_key,
+            is_mock_data=False,
         )
         .on_conflict_do_nothing(
             index_elements=["tenant_id", "user_id", "idempotency_key"],
