@@ -54,6 +54,29 @@ jobs:
       - name: Ruff
         # 仓库存在既有基线告警（77），此处仅做可见性检查，不阻断流水线
         run: python -m ruff check app --exit-zero
+      - name: Create migration database
+        run: |
+          python - <<'PY'
+          import asyncio
+
+          import asyncpg
+
+          async def main() -> None:
+              conn = await asyncpg.connect(
+                  "postgresql://campusmind:campusmind@localhost:5432/postgres"
+              )
+              await conn.execute("CREATE DATABASE campusmind_ci")
+              await conn.close()
+
+          asyncio.run(main())
+          PY
+      - name: Alembic migration chain
+        env:
+          DATABASE_URL: postgresql+asyncpg://campusmind:campusmind@localhost:5432/campusmind_ci
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
       - name: Pytest
         run: python -m pytest tests -q
 
