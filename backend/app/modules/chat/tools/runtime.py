@@ -59,6 +59,12 @@ ERROR_PERMISSION_DENIED = "TOOL_PERMISSION_DENIED"
 ERROR_TIMEOUT = "TOOL_TIMEOUT"
 ERROR_TOOL = "TOOL_ERROR"
 ERROR_INVALID_ARGUMENT = "INVALID_ARGUMENT"
+# LLM 传回的 arguments 不是合法 JSON 对象：显式返回错误供模型重试，不得静默当空参数执行
+ERROR_INVALID_ARGUMENT_JSON = "INVALID_ARGUMENT_JSON"
+
+# 工具调用轮的生成长度上限：工具轮需要容纳完整 parameters JSON，放宽到 1024；
+# 最终答复轮仍按调用方（含子 Agent 上限）约束，不使用该常量。
+TOOL_ROUND_MAX_TOKENS = 1024
 
 # 写工具 handler 返回的错误码 → 运行时错误语义（越权统一收敛到 TOOL_PERMISSION_DENIED）
 _WRITE_HANDLER_ERRORS = {"FORBIDDEN": ERROR_PERMISSION_DENIED}
@@ -159,8 +165,12 @@ def _identity_from_ctx(ctx: Any) -> _Identity:
 # ---------------------------------------------------------------------------
 
 
-def _parse_call(call: Any) -> tuple[str, dict[str, Any]]:
-    """兼容 OpenAI function-call 与简化 dict，返回 ``(tool_name, args)``。"""
+def _parse_call(call: Any) -> tuple[str, dict[str, Any], str | None]:
+    """兼容 OpenAI function-call 与简化 dict，返回 ``(tool_name, args, parse_error)``。
+
+    ``arguments`` 是字符串但无法解析为 JSON 对象时返回 ``ERROR_INVALID_ARGUMENT_JSON``，
+    调用方据此显式失败，绝不静默置空后执行工具（避免模型拿着错误参数继续跑）。
+    """
     raw_name: Any = None
     raw_args: Any = None
     if isinstance(call, Mapping):
@@ -176,16 +186,21 @@ def _parse_call(call: Any) -> tuple[str, dict[str, Any]]:
         raw_args = getattr(call, "arguments", None)
 
     name = str(raw_name or "").strip()
+    parse_error: str | None = None
+    parsed: Any = {}
     if isinstance(raw_args, str):
-        try:
-            parsed = json.loads(raw_args) if raw_args.strip() else {}
-        except json.JSONDecodeError:
-            parsed = {}
+        if raw_args.strip():
+            try:
+                parsed = json.loads(raw_args)
+            except json.JSONDecodeError:
+                parsed = {}
+                parse_error = ERROR_INVALID_ARGUMENT_JSON
     elif isinstance(raw_args, Mapping):
         parsed = dict(raw_args)
-    else:
+    if parse_error is None and not isinstance(parsed, Mapping):
         parsed = {}
-    return name, parsed
+        parse_error = ERROR_INVALID_ARGUMENT_JSON
+    return name, dict(parsed), parse_error
 
 
 def _call_id(call: Any, index: int) -> str:
@@ -266,11 +281,25 @@ class ToolRuntime:
         write_jobs: list[tuple[int, ToolDefinition, dict[str, Any], str]] = []
 
         for index, call in enumerate(accepted):
-            name, raw_args = _parse_call(call)
+            name, raw_args, parse_error = _parse_call(call)
             tool_call_id = _call_id(call, index)
             args = _sanitize_args(raw_args)
             definition = TOOL_REGISTRY.get(name)
             starts[index] = {"phase": "start", "tool_name": name, "ok": None, "summary": ""}
+
+            if parse_error:
+                # 参数 JSON 非法：显式失败供模型重试；不执行工具、不产生草案
+                logger.info("tool %s received invalid arguments JSON", name or "(空)")
+                result_entries[index] = self._result(
+                    tool_call_id, name, ok=False, result=None, error=parse_error
+                )
+                ends[index] = {
+                    "phase": "end",
+                    "tool_name": name,
+                    "ok": False,
+                    "summary": parse_error,
+                }
+                continue
 
             if not self._authorized(definition, identity.role, allowed):
                 reason = "unknown_tool" if definition is None else "permission_denied"

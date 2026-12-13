@@ -9,12 +9,12 @@ from collections.abc import AsyncIterator
 from app.modules.chat.prompts import (
     GENERAL_SYSTEM_PROMPT,
     wrap_history_messages,
-    wrap_untrusted_text,
 )
 from app.modules.chat.skills.base import (
     BaseAgentSkill,
     SkillContext,
     StreamEvent,
+    build_user_content,
     finished_event,
 )
 
@@ -26,7 +26,7 @@ def _build_general_messages(ctx: SkillContext) -> list[dict]:
     messages: list[dict] = [
         {"role": "system", "content": "\n".join(system_parts)},
         *wrap_history_messages(ctx.history),
-        {"role": "user", "content": wrap_untrusted_text(ctx.content)},
+        {"role": "user", "content": build_user_content(ctx)},
     ]
     return messages
 

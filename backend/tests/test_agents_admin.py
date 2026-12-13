@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app.core.security import create_access_token
-from app.models import AgentRegistry, AgentRunLog, AuditLog, Tenant
+from app.core.security import create_access_token, encrypt_api_key, mask_api_key
+from app.models import AgentRegistry, AgentRunLog, AiModelConfig, AuditLog, Tenant
 from tests.conftest import TEST_TENANT_CODE, admin_headers, insert_user
 
 pytestmark = pytest.mark.anyio
@@ -278,9 +278,26 @@ async def test_toggle_custom_and_master_protection(client, db_session):
     assert agents["master"].enabled is True
 
 
-async def test_agent_connectivity_probe_shape(client, db_session):
+async def test_agent_connectivity_probe_shape(client, db_session, monkeypatch, llm_http_mock):
     agents = await _seed_agents(db_session)
     _, headers = await admin_headers(db_session)
+    # /test 为真实探测（P1-04）：先补齐「模型存在+启用+endpoint 可达」的前置条件
+    monkeypatch.setenv("NET_GUARD_ALLOW_HOSTS", "127.0.0.1")
+    plain_key = "sk-admin-probe"
+    db_session.add(
+        AiModelConfig(
+            tenant_id=await _tenant_id(db_session),
+            name="admin-probe",
+            model_type="CHAT",
+            provider="openai_compatible",
+            base_url=llm_http_mock["base"],
+            model_name="probe-model",
+            encrypted_api_key=encrypt_api_key(plain_key),
+            api_key_preview=mask_api_key(plain_key),
+            priority_role="PRIMARY",
+        )
+    )
+    await db_session.commit()
 
     resp = await client.post(
         f"/api/v1/admin/agents/{agents['service'].id}/test", headers=headers

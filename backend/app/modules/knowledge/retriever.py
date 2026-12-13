@@ -5,16 +5,41 @@ tenant_id + processing_status='READY' + effective_status='ACTIVE'
 + (expires_at IS NULL OR expires_at > NOW())；
 按余弦相似度降序返回，min_score 以下剔除。
 调用方先用 LLMGateway.create_embeddings 获取查询向量再传入（避免循环依赖）。
+
+`document_id`（可选）在 SQL `WHERE` 下推，保证限定文档内的切片排序不被其他文档切片挤占；
+查询前设置 `hnsw.ef_search`（默认 100，可经 `V11_HNSW_EF_SEARCH` 覆盖）提高 HNSW 召回。
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import KnowledgeChunk, KnowledgeDocument
+
+HNSW_EF_SEARCH = 100
+
+
+async def apply_hnsw_ef_search(session: AsyncSession) -> int:
+    """查询期 HNSW 探测宽度；`SET LOCAL` 需在事务块内生效（AsyncSession 执行即 autobegin）。
+
+    SET 语句不支持绑定参数，ef 已强制为整数，不存在注入面。
+    """
+    ef = max(int(getattr(settings, "V11_HNSW_EF_SEARCH", HNSW_EF_SEARCH)), 1)
+    await session.execute(text(f"SET LOCAL hnsw.ef_search = {ef}"))
+    return ef
+
+
+def _to_document_uuid(document_id: str | uuid.UUID) -> uuid.UUID:
+    if isinstance(document_id, uuid.UUID):
+        return document_id
+    try:
+        return uuid.UUID(str(document_id))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"无效的 document_id：{document_id!r}") from exc
 
 
 @dataclass
@@ -41,9 +66,28 @@ class KnowledgeRetriever:
         query_embedding: list[float],
         top_k: int | None = None,
         min_score: float | None = None,
+        document_id: str | uuid.UUID | None = None,
     ) -> list[RetrievedChunk]:
         top_k = top_k if top_k is not None else settings.RETRIEVAL_TOP_K
         min_score = min_score if min_score is not None else settings.RETRIEVAL_MIN_SCORE
+
+        document_uuid = None
+        if document_id is not None and str(document_id).strip():
+            document_uuid = _to_document_uuid(document_id)
+
+        await apply_hnsw_ef_search(self.session)
+
+        conditions = [
+            KnowledgeChunk.tenant_id == self.tenant_id,
+            KnowledgeDocument.processing_status == "READY",
+            KnowledgeDocument.effective_status == "ACTIVE",
+            or_(
+                KnowledgeDocument.expires_at.is_(None),
+                KnowledgeDocument.expires_at > func.now(),
+            ),
+        ]
+        if document_uuid is not None:
+            conditions.append(KnowledgeChunk.document_id == document_uuid)
 
         # 1 - cosine_distance 即余弦相似度；ORDER BY distance ASC 等价相似度降序
         distance = KnowledgeChunk.embedding.cosine_distance(query_embedding)
@@ -60,15 +104,7 @@ class KnowledgeRetriever:
                 KnowledgeDocument.published_at,
             )
             .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id)
-            .where(
-                KnowledgeChunk.tenant_id == self.tenant_id,
-                KnowledgeDocument.processing_status == "READY",
-                KnowledgeDocument.effective_status == "ACTIVE",
-                or_(
-                    KnowledgeDocument.expires_at.is_(None),
-                    KnowledgeDocument.expires_at > func.now(),
-                ),
-            )
+            .where(*conditions)
             .order_by(distance)
             .limit(top_k)
         )

@@ -35,11 +35,16 @@ from app.modules.chat.skills.base import (
     SkillContext,
     StreamEvent,
     build_citations,
+    build_user_content,
     finished_event,
 )
 from app.modules.chat.tools.registry import TOOL_REGISTRY
-from app.modules.chat.tools.runtime import ToolRuntime, ensure_tools_registered
-from app.modules.personal.task_service import PersonalTaskService, TASK_CATEGORIES
+from app.modules.chat.tools.runtime import (
+    TOOL_ROUND_MAX_TOKENS,
+    ToolRuntime,
+    ensure_tools_registered,
+)
+from app.modules.personal.task_service import TASK_CATEGORIES, PersonalTaskService
 
 logger = logging.getLogger("app.chat.skills.configurable")
 
@@ -217,14 +222,9 @@ class ConfigurableToolSkill(BaseAgentSkill):
             user_parts.append(wrap_untrusted_text(guide_text))
         if auth_ctx_text:
             user_parts.append(wrap_untrusted_text(auth_ctx_text))
-        prior_outputs = getattr(ctx, "prior_outputs", None) or {}
-        for agent_key, answer in prior_outputs.items():
-            if str(answer or "").strip():
-                user_parts.append(
-                    wrap_untrusted_text(f"前序协作者（{agent_key}）核查结果：\n{answer}")
-                )
-        user_parts.append(wrap_untrusted_text(ctx.content))
-        messages.append({"role": "user", "content": "\n\n".join(user_parts)})
+        messages.append(
+            {"role": "user", "content": build_user_content(ctx, *user_parts)}
+        )
         return messages
 
     # ---------- 执行 ----------
@@ -256,9 +256,13 @@ class ConfigurableToolSkill(BaseAgentSkill):
             # 计费口径：整条请求只扣 1 次。首个请求（通常即最终答复轮）记 CHAT，
             # 工具循环的后续轮次一律 CHAT_SUBAGENT，避免多轮工具调用重复扣次。
             round_usage_type = "CHAT" if round_index == 0 else "CHAT_SUBAGENT"
+            # 工具轮需容纳完整参数 JSON：放宽到 TOOL_ROUND_MAX_TOKENS；
+            # 最终答复轮 max_tokens 保持 None，沿用网关/子 Agent 的既有上限。
+            round_max_tokens = TOOL_ROUND_MAX_TOKENS if round_tools else None
             async for chunk in ctx.gateway.chat_completion_stream(
                 messages=messages,
                 model_type=self.model_type,
+                max_tokens=round_max_tokens,
                 usage_type=round_usage_type,
                 tools=round_tools,
                 tool_choice=tool_choice,
@@ -332,7 +336,7 @@ class ConfigurableToolSkill(BaseAgentSkill):
                     description=str(draft.get("preview") or "") or None,
                     conversation_id=getattr(ctx.conversation, "id", None),
                 )
-            except Exception as exc:  # noqa: BLE001 - 草案创建失败不得中断回答
+            except Exception as exc:
                 logger.warning("创建确认草案失败 action=%s: %s", action_type, exc)
                 continue
             confirmation = created.confirmation

@@ -20,6 +20,7 @@ from app.modules.chat.skills.base import (
     SkillContext,
     StreamEvent,
     build_citations,
+    build_user_content,
     finished_event,
 )
 from app.modules.chat.skills.configurable import resolve_duty_prompt
@@ -58,8 +59,7 @@ def _build_campus_messages(ctx: SkillContext) -> list[dict]:
     guide_text = _guide_context_text(ctx)
     if guide_text:
         user_parts.append(wrap_untrusted_text(guide_text))
-    user_parts.append(wrap_untrusted_text(ctx.content))
-    messages.append({"role": "user", "content": "\n\n".join(user_parts)})
+    messages.append({"role": "user", "content": build_user_content(ctx, *user_parts)})
     return messages
 
 

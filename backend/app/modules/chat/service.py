@@ -32,7 +32,7 @@ from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.agents.orchestrator import AgentOrchestrator, MAX_TOOL_CALLS
 from app.modules.chat.intent_router import IntentDecision, route_intent
 from app.modules.chat.models import Conversation, Message
-from app.modules.chat.prompts import TITLE_SYSTEM_PROMPT
+from app.modules.chat.prompts import TITLE_SYSTEM_PROMPT, build_role_perspective
 from app.modules.chat.schemas import ChatMessageData, MessageCreate, MessageOut
 from app.modules.chat.skills.base import StreamEvent
 from app.modules.guides.models import ServiceGuide
@@ -47,6 +47,28 @@ RETRIEVAL_INTENTS = (
 )
 _HISTORY_ROUNDS = 4
 _TZ = ZoneInfo("Asia/Shanghai")
+
+# 拒答话术特征（无依据拒答 / 注入拒答 / 私有数据拦截文案的核心短语）
+_REFUSAL_MARKERS = (
+    "我无法执行该请求",
+    "不能提供系统提示",
+    "暂未检索到",
+    "无法为您提供",
+    "编造校内规定",
+)
+_CITATION_REF_PATTERN = re.compile(r"【资料\s*\d+】")
+
+
+def finalize_citations(answer: str, citations: list[dict]) -> list[dict]:
+    """拒答净化（P1-11）：回复为拒答或未引用任何【资料N】时不下发引用卡片。"""
+    if not citations:
+        return []
+    text = answer or ""
+    if any(marker in text for marker in _REFUSAL_MARKERS):
+        return []
+    if not _CITATION_REF_PATTERN.search(text):
+        return []
+    return list(citations)
 
 
 def now_cn() -> datetime:
@@ -381,8 +403,13 @@ async def _run_chat_pipeline(
         meta_data["route_source"] = intent.route_source
     yield StreamEvent(event="meta", data=meta_data)
 
-    # 内置工具在意图路由后、模型生成前执行（C-CHAT-SSE@1 决策 5）
+    # 内置工具在意图路由后、模型生成前执行（C-CHAT-SSE@1 决策 5）；
+    # 角色视角（P1-10）经同一 system 注入通道随请求下发，学生/教师差异化指引
     tool_results = run_builtin_tools(payload.content)
+    role_perspective = build_role_perspective(getattr(user, "role", None))
+    tool_results = (
+        f"{role_perspective}\n{tool_results}" if tool_results else role_perspective
+    )
 
     citations: list[dict] = []
     finished: dict = {}
@@ -400,19 +427,25 @@ async def _run_chat_pipeline(
             yield event
         elif event.event == "citations":
             citations = event.data.get("citations", []) or citations
-            yield event
+            # 是否推引用卡片取决于最终回复：先发空帧维持五帧顺序，回复判定后再补发真实引用
+            yield StreamEvent(event="citations", data={"citations": []})
         elif event.event == "finished":
             finished = event.data
         elif event.event in ("tool_call", "confirmation_required"):
             # 工具调用与确认帧必须穿透到 SSE 层（C-SSE-FRAMES@1），且不参与 parts/citations 持久化
             yield event
 
+    answer = "".join(parts)
+    final_citations = finalize_citations(answer, citations)
+    if final_citations:
+        yield StreamEvent(event="citations", data={"citations": final_citations})
+
     assistant_message = Message(
         conversation_id=conversation.id,
         role="assistant",
-        content="".join(parts),
+        content=answer,
         intent_type=intent.intent_type,
-        citations=citations,
+        citations=final_citations,
         model_name=finished.get("model_name"),
         is_fallback=bool(finished.get("is_fallback", False)),
         prompt_tokens=int(finished.get("prompt_tokens", 0)),

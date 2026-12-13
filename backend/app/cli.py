@@ -110,7 +110,15 @@ AGENT_SEED: list[dict] = [
         "display_name": "Service Agent",
         "sort_order": 4,
         "supported_intents": ["SERVICE_GUIDE"],
-        "tool_whitelist": ["kb_search", "doc_search", "info_digest"],
+        "tool_whitelist": [
+            "kb_search",
+            "doc_search",
+            "info_digest",
+            # Wave2 P1-01：办事咨询可直查通知公告、常见问题与已发布指南业务表
+            "notices",
+            "faqs",
+            "service_guides",
+        ],
         "duty_prompt": (
             "你是办事指南 Agent。你负责解答各类办事流程问题（补办学生证、开具证明、报销、请假等），"
             "优先使用 service_guides 与指南类知识文档，按办理条件、所需材料、办理地点、办理时限的顺序组织回答。"

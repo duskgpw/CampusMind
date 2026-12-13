@@ -107,10 +107,19 @@ class ToolRegistry:
 
 TOOL_REGISTRY = ToolRegistry()
 
-# 6 个内置 Agent 的默认工具白名单（C-TOOL-REGISTRY@1）；DB `agent_registry.tool_whitelist`
+# 内置 Agent 的默认工具白名单（C-TOOL-REGISTRY@1）；DB `agent_registry.tool_whitelist`
 # 非空时以 DB 为准，此处仅在无种子/回落时使用。
+# notices/faqs/service_guides 为公共只读工具（public_tools 注册），使主力 Agent 默认可
+# 直接检索通知公告、FAQ 与办事指南业务表，而不依赖向量库切片是否覆盖。
 DEFAULT_AGENT_TOOLS: dict[str, tuple[str, ...]] = {
-    "personal_assistant": ("kb_search", "datetime", "calculate"),
+    "personal_assistant": (
+        "kb_search",
+        "datetime",
+        "calculate",
+        "notices",
+        "faqs",
+        "service_guides",
+    ),
     "student_agent": (
         "get_student_profile",
         "get_student_schedule",
@@ -123,7 +132,14 @@ DEFAULT_AGENT_TOOLS: dict[str, tuple[str, ...]] = {
         "get_class_information",
         "kb_search",
     ),
-    "knowledge_agent": ("kb_search", "doc_search", "info_digest"),
+    "knowledge_agent": (
+        "kb_search",
+        "doc_search",
+        "info_digest",
+        "notices",
+        "faqs",
+        "service_guides",
+    ),
     "task_planning": ("get_student_schedule", "get_exam_schedule", "calculate", "datetime"),
     # 生成班级通知仅产出草稿（read）；其余写工具在 T3 登记 action_type
     "business_execution": (
@@ -136,7 +152,11 @@ DEFAULT_AGENT_TOOLS: dict[str, tuple[str, ...]] = {
         "publish_class_notice",
         "submit_repair_order",
         "apply_scholarship",
+        "notices",
+        "faqs",
+        "service_guides",
     ),
+
 }
 
 

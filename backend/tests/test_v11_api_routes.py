@@ -5,7 +5,7 @@
 - 跨用户任务资源 404；
 - 4 个薄转发端点缺 task_id/nonce → 409 CONFIRMATION_REQUIRED；
 - 作业提醒归属前置（不存在 404、非本人 403、缺 task_id 409）；
-- `send_assignment_reminder` 未登记 → 执行器 400 且任务保持 awaiting_confirmation；
+- 催交端点对齐已注册动作 `publish_class_notice`+`ASSIGNMENT_REMINDER`，确认可正常落地；
 - 管理端 PATCH 404/成功、reconcile 幂等。
 
 T6 之前 4 类新路由未在 `main.py` 装配，测试进程内幂等挂载（装配后自动跳过）。
@@ -286,9 +286,8 @@ async def test_assignment_reminder_preflight_404_403_then_409(client, db_session
     assert no_task.json()["code"] == "CONFIRMATION_REQUIRED"
 
 
-async def test_unregistered_reminder_action_returns_400_and_task_stays_pending(
-    client, db_session
-):
+async def test_reminder_action_aligned_to_publish_class_notice(client, db_session):
+    """催交端点对齐已注册动作 publish_class_notice+ASSIGNMENT_REMINDER，正常确认落地。"""
     ctx = await _seed_env(db_session)
     teacher1 = await _demo_headers(client, "teacher1@ynufe.edu.cn")
     cs_assignment = ctx["assignment_ids"]["课程设计一：线性表应用"]
@@ -296,7 +295,7 @@ async def test_unregistered_reminder_action_returns_400_and_task_stays_pending(
     draft = await _create_draft(
         client,
         teacher1,
-        action_type="send_assignment_reminder",
+        action_type="publish_class_notice",
         payload={
             "notice_type": "ASSIGNMENT_REMINDER",
             "assignment_id": str(cs_assignment),
@@ -307,13 +306,15 @@ async def test_unregistered_reminder_action_returns_400_and_task_stays_pending(
         title="作业提交提醒",
     )
 
+    before = await _count(db_session, BusinessNotification)
     resp = await client.post(
         f"/api/v1/teacher/assignments/{cs_assignment}/reminders",
         json={"task_id": draft["id"], "confirmation_nonce": draft["confirmation"]["nonce"]},
         headers=teacher1,
     )
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["code"] == "BAD_REQUEST"
+    assert resp.status_code == 200, resp.text
+    assert "未在工具注册表登记" not in resp.text
+    assert resp.json()["data"]["status"] == "completed"
 
     await db_session.rollback()
     task = (
@@ -323,10 +324,8 @@ async def test_unregistered_reminder_action_returns_400_and_task_stays_pending(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
-    assert task.status == "awaiting_confirmation"
-    assert task.confirmation_nonce == draft["confirmation"]["nonce"]
-    assert await _count(db_session, AgentExecutionRecord) == 0
-    assert await _count(db_session, BusinessNotification) == 0
+    assert task.status == "completed"
+    assert await _count(db_session, BusinessNotification) == before + 1
 
 
 async def test_cross_user_task_resource_is_404(client, db_session):

@@ -368,6 +368,77 @@ _SCHEDULES: tuple[dict, ...] = (
     },
 )
 
+# (演示公告/FAQ 规格)
+# notices/faqs 表没有 is_mock_data 列，演示身份改用固定 uuid5 主键表达：同一租户同一
+# slug 恒定，force 清理与幂等 upsert 可精确命中；真实数据由 uuid4 自增主键生成，
+# 不会与之冲突，因此重复执行只会刷新演示行、不覆盖真实行。
+_DEMO_NOTICES: tuple[dict, ...] = (
+    {
+        "slug": "library-extended-hours",
+        "title": "图书馆期末复习期间延长开放时间",
+        "category": "综合通知",
+        "is_pinned": True,
+        "content": (
+            "为方便同学复习，图书馆自即日起延长开放时间：周一至周日 07:30-23:00，"
+            "其中 22:00 后仅开放二楼自习区。请携带校园卡刷卡入馆，离馆前带走个人物品。"
+        ),
+    },
+    {
+        "slug": "dorm-safety-inspection",
+        "title": "学生宿舍安全卫生专项检查安排",
+        "category": "生活服务",
+        "is_pinned": False,
+        "content": (
+            "后勤保障处将于本周三至周五 09:00-17:00 对荟华苑、英华苑开展安全卫生抽查，"
+            "重点检查违规电器与消防通道占用。检查结果在宿舍管理系统公示，请提前整理宿舍。"
+        ),
+    },
+    {
+        "slug": "scholarship-application",
+        "title": "2026 年度国家奖学金评选工作启动",
+        "category": "奖助政策",
+        "is_pinned": False,
+        "content": (
+            "2026 年度国家奖学金评选即日起启动，申请材料包含成绩单、个人陈述与获奖证明，"
+            "请在 12 月 20 日前提交至学院学生工作办公室，逾期视为放弃。评审结果于次月初公示。"
+        ),
+    },
+)
+
+_DEMO_FAQS: tuple[dict, ...] = (
+    {
+        "slug": "student-card-reissue",
+        "category": "教务处",
+        "question": "学生证丢失后如何补办？",
+        "answer": (
+            "携带身份证到学生处学籍科填写补办申请，缴纳 10 元工本费，3 个工作日后领取新证；"
+            "补办期间可申请临时校园卡用于门禁与借阅。"
+        ),
+    },
+    {
+        "slug": "transcript-application",
+        "category": "教务处",
+        "question": "如何开具在读证明或成绩单？",
+        "answer": (
+            "登录教务系统提交申请后到教务处一楼服务窗口领取，或在自助打印机刷校园卡打印；"
+            "纸质盖章版需到窗口办理，当场可取。"
+        ),
+    },
+    {
+        "slug": "dorm-repair-order",
+        "category": "后勤保障",
+        "question": "宿舍设施损坏如何报修？",
+        "answer": (
+            "在校园助手提交报修单并填写宿舍号、故障描述，后勤维修中心 24 小时内响应；"
+            "涉及水电安全的紧急故障可直接联系楼栋管理员。"
+        ),
+    },
+)
+
+_DEMO_CONTENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://campusmind.local/demo-content")
+# 演示公告/FAQ 的发布者/创建者：演示教师账号（SIM-T001）
+_DEMO_CONTENT_AUTHOR_NO = "SIM-T001"
+
 # 用户删除前的外部引用检查。(模型, 用户列, 可选的 mock 列，仅当该列 IS FALSE 时计为引用)
 _REFERENCE_CHECKS: tuple[tuple[type, str, str | None], ...] = (
     (Conversation, "user_id", None),
@@ -428,6 +499,11 @@ async def _upsert(session: AsyncSession, model: type, lookup: dict, values: dict
     return obj
 
 
+def _demo_content_id(tenant_id: uuid.UUID, kind: str, slug: str) -> uuid.UUID:
+    """演示公告/FAQ 的固定主键（uuid5）；同一租户同一 slug 恒定，便于幂等与清理。"""
+    return uuid.uuid5(_DEMO_CONTENT_NAMESPACE, f"{tenant_id}:{kind}:{slug}")
+
+
 async def _demo_user_ids(session: AsyncSession, tenant_id: uuid.UUID) -> list[uuid.UUID]:
     """演示账号 id：固定邮箱集合，且无个人档案或档案为演示档案。"""
     stmt = (
@@ -456,6 +532,20 @@ async def _has_external_references(session: AsyncSession, user_id: uuid.UUID) ->
 async def _purge_demo(session: AsyncSession, tenant_id: uuid.UUID) -> None:
     """按 C-SEED@1 顺序清理本租户演示行；真实用户与非演示数据不动。"""
     demo_user_ids = await _demo_user_ids(session, tenant_id)
+
+    # 演示公告/FAQ 以固定 uuid5 主键识别（表无 is_mock_data 列），先删除以解除对演示账号的引用
+    await session.execute(
+        delete(Notice).where(
+            Notice.id.in_(
+                [_demo_content_id(tenant_id, "notice", spec["slug"]) for spec in _DEMO_NOTICES]
+            )
+        )
+    )
+    await session.execute(
+        delete(Faq).where(
+            Faq.id.in_([_demo_content_id(tenant_id, "faq", spec["slug"]) for spec in _DEMO_FAQS])
+        )
+    )
 
     mock_notification_ids = select(BusinessNotification.id).where(
         BusinessNotification.tenant_id == tenant_id,
@@ -567,6 +657,7 @@ async def seed_v11_demo(
         await _seed_exams(session, tenant_id, courses)
         await _seed_assignments(session, tenant_id, users, classes, courses)
         await _seed_schedules(session, tenant_id, users)
+        await _seed_notices_and_faqs(session, tenant_id, users[_DEMO_CONTENT_AUTHOR_NO].id)
         await _seed_agents(session, tenant_id)
 
         await session.commit()
@@ -593,6 +684,8 @@ async def seed_v11_demo(
         "assignments": len(_ASSIGNMENTS),
         "submissions": len(_SUBMISSIONS),
         "schedules": len(_SCHEDULES),
+        "notices": len(_DEMO_NOTICES),
+        "faqs": len(_DEMO_FAQS),
         "agents": len(agent_seed_rows()),
     }
 
@@ -848,6 +941,39 @@ async def _seed_schedules(
                 "notes": spec["notes"],
             },
         )
+
+
+async def _seed_notices_and_faqs(
+    session: AsyncSession, tenant_id: uuid.UUID, author_id: uuid.UUID
+) -> None:
+    """幂等写入演示公告与 FAQ（固定 uuid5 主键）；真实数据按自增主键，不会同名覆盖。"""
+    for spec in _DEMO_NOTICES:
+        notice_id = _demo_content_id(tenant_id, "notice", spec["slug"])
+        notice = await session.get(Notice, notice_id)
+        if notice is None:
+            notice = Notice(id=notice_id, tenant_id=tenant_id)
+            session.add(notice)
+        notice.title = spec["title"]
+        notice.content = spec["content"]
+        notice.category = spec["category"]
+        notice.status = "PUBLISHED"
+        notice.is_pinned = spec["is_pinned"]
+        notice.author_id = author_id
+
+    for sort_order, spec in enumerate(_DEMO_FAQS):
+        faq_id = _demo_content_id(tenant_id, "faq", spec["slug"])
+        faq = await session.get(Faq, faq_id)
+        if faq is None:
+            faq = Faq(id=faq_id, tenant_id=tenant_id)
+            session.add(faq)
+        faq.category = spec["category"]
+        faq.question = spec["question"]
+        faq.answer = spec["answer"]
+        faq.status = "PUBLISHED"
+        faq.sort_order = sort_order
+        faq.created_by = author_id
+
+    await session.flush()
 
 
 async def _seed_agents(session: AsyncSession, tenant_id: uuid.UUID) -> None:

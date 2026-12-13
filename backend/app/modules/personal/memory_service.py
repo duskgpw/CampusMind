@@ -9,8 +9,9 @@
 
 import logging
 import uuid
+from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -228,6 +229,7 @@ class PreferenceMemoryService:
             .scalars()
             .all()
         )
+        now = datetime.now(UTC)
         memories = list(
             (
                 await self.session.execute(
@@ -236,6 +238,11 @@ class PreferenceMemoryService:
                         PersonalMemory.user_id == self.user.id,
                         PersonalMemory.tenant_id == self.user.tenant_id,
                         PersonalMemory.is_confirmed.is_(True),
+                        # 过期记忆（expires_at < now）不得进入授权上下文；无过期时间视为长期有效
+                        or_(
+                            PersonalMemory.expires_at.is_(None),
+                            PersonalMemory.expires_at >= now,
+                        ),
                     )
                     .order_by(
                         PersonalMemory.updated_at.desc(),

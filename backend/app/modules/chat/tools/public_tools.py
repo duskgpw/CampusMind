@@ -1,9 +1,9 @@
 """公共只读工具（C-TOOL-DEF@1 消费方）。
 
-7 个 READ 工具：`kb_search`/`doc_search`/`datetime`/`calculate`/`info_digest`/
-`notices`/`faqs`。全部 `kind="read"`、`requires_confirmation=False`、
-`action_type=None`，handler 只读不写库（`notices`/`faqs` 复用服务层只读方法，
-不做 `commit`；`kb_search`/`doc_search` 复用 `KnowledgeRetriever`，
+8 个 READ 工具：`kb_search`/`doc_search`/`datetime`/`calculate`/`info_digest`/
+`notices`/`faqs`/`service_guides`。全部 `kind="read"`、`requires_confirmation=False`、
+`action_type=None`，handler 只读不写库（`notices`/`faqs`/`service_guides` 复用服务层只读
+方法，不做 `commit`；`kb_search`/`doc_search` 复用 `KnowledgeRetriever`，
 `Embedding` 记账由 `LLMGateway` 自行 `flush`）。
 
 身份强绑定（REQ-TR-01）：handler 统一签名 `async def handler(ctx, args, session) -> dict`，
@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from app.modules.ai_gateway.gateway import LLMGateway
 from app.modules.chat.tools.registry import ToolDefinition, ToolRegistry
-from app.modules.guides.service import FaqService
+from app.modules.guides.service import FaqService, GuideService
 from app.modules.knowledge.retriever import KnowledgeRetriever
 from app.modules.notices.service import NoticeService
 
@@ -143,13 +143,12 @@ async def _search_public_chunks(
     embeddings = await gateway.create_embeddings([query])
     if not embeddings:
         raise ValueError("Embedding 服务返回空向量")
-    chunks = await KnowledgeRetriever(session, str(identity.tenant_id)).search(
+    # document_id 在 SQL WHERE 下推，避免先取全库 top_k 再在 Python 侧过滤（会漏掉目标文档切片）
+    return await KnowledgeRetriever(session, str(identity.tenant_id)).search(
         query_embedding=embeddings[0],
         top_k=top_k,
+        document_id=document_id,
     )
-    if document_id:
-        chunks = [chunk for chunk in chunks if str(chunk.document_id) == document_id]
-    return chunks
 
 
 def _chunk_payload(chunk) -> dict[str, Any]:
@@ -295,6 +294,19 @@ async def faqs(ctx: Any, args: Any, session: Any) -> dict[str, Any]:
     return {"items": items, "total": len(items)}
 
 
+async def service_guides(ctx: Any, args: Any, session: Any) -> dict[str, Any]:
+    """本租户已发布办事指南（标题/分类/办理摘要）。"""
+    identity = _identity(ctx)
+    keyword = _optional_text(args, "keyword")
+    limit = _bounded_int(args, "limit", default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
+    items = await GuideService(session, identity.tenant_id).list_for_ai(
+        identity.tenant_id,
+        keyword=keyword,
+        limit=limit,
+    )
+    return {"items": items, "total": len(items)}
+
+
 # ---------------------------------------------------------------------------
 # 工具定义与注册
 # ---------------------------------------------------------------------------
@@ -307,6 +319,7 @@ PUBLIC_TOOL_NAMES: tuple[str, ...] = (
     "info_digest",
     "notices",
     "faqs",
+    "service_guides",
 )
 
 _SEARCH_PARAMS: dict[str, Any] = {
@@ -436,6 +449,17 @@ _PUBLIC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
         action_type=None,
         parallel_safe=True,
         handler_ref=f"{__name__}.faqs",
+    ),
+    ToolDefinition(
+        name="service_guides",
+        description="查询本租户已发布的办事指南（标题、办理部门与流程摘要，可按关键词过滤）。",
+        parameters=_TOOL_COPY_PARAMS,
+        kind="read",
+        allowed_roles=PUBLIC_TOOL_ROLES,
+        requires_confirmation=False,
+        action_type=None,
+        parallel_safe=True,
+        handler_ref=f"{__name__}.service_guides",
     ),
 )
 

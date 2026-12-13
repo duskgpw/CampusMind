@@ -78,6 +78,11 @@ _GUIDE_SIMILARITY = 0.50
 _MASTER_MAX_TOKENS = 800
 _SUBAGENT_MAX_TOKENS = 320
 
+# P1-04：多 Agent 合并后的文档配额（单 Agent 仍沿用 settings.RETRIEVAL_TOP_K=6）
+_MULTI_AGENT_MERGE_TOP_K = 12
+# P1-04：个人库检索适用的 Skill（个人域意图下即使非公共检索意图也需联查个人库）
+_PERSONAL_RETRIEVAL_SKILLS = frozenset({"knowledge_agent", "personal_assistant"})
+
 # C-ORCH-CONTEXT@1：settings.V11_TASK_TIMEOUT_SECONDS 缺省时的回退值（仅 V1.1 入口使用）
 _V11_TASK_TIMEOUT_FALLBACK = 45
 # 只读工具：仅此类工具允许以独立 session 并行执行（无写副作用）
@@ -87,6 +92,8 @@ _TOOL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 # V1.1 六 Agent 键（C-AGENT-SIX@1）：这些键由 resolve_skill 解析（DB 优先、内置回落）
 _V11_AGENT_KEYS = frozenset(DEFAULT_AGENT_TOOLS)
+# V1.0 旧内置键：保持冻结的内置 Skill 语义，DB 行为参数仅对 V1.1 六 Agent 与自定义 Agent 生效
+_LEGACY_AGENT_KEYS = frozenset({"campus_qa", "academic", "campus_life", "service"})
 # Skill 产生、由编排层原样透传给 SSE 层的事件（C-SSE-FRAMES@1）
 _PASSTHROUGH_EVENTS = frozenset({"tool_call", "confirmation_required"})
 
@@ -276,7 +283,9 @@ class AgentOrchestrator:
                 # 注册表非空时严格按启用列表过滤
                 if enabled and key not in enabled_keys:
                     continue
-                skill = get_skill_for_agent(key)
+                skill = await self._resolve_agent_skill(
+                    key, enabled=enabled, enabled_keys=enabled_keys
+                )
                 if skill is not None:
                     items.append((key, skill))
         else:
@@ -318,20 +327,25 @@ class AgentOrchestrator:
         enabled: list,
         enabled_keys: set[str],
     ) -> BaseAgentSkill | None:
-        """解析单个 agent_key（C-AGENT-SIX@1）。
+        """解析单个 agent_key：V1.1 六 Agent 与自定义 Agent 一律经 `resolve_skill`。
 
-        - V1.1 六键：`resolve_skill` DB 行优先（duty_prompt/tool_whitelist/model_type）；
-          DB 仅有 V1.0 旧行（或完全无行）时回落到内置六 Agent；DB 行 enabled=false 视为禁用。
-        - V1.0 旧键：注册表非空时严格按启用列表过滤，沿用 `get_skill_for_agent`。
+        - V1.1 六 Agent / 自定义 Agent 的 DB 行：`enabled=false` 视为禁用；否则
+          duty_prompt/tool_whitelist/model_type 即时生效（P1-04 自定义 Agent 可参与调度）。
+        - V1.0 旧内置键：保持冻结的内置 Skill 语义（仅按启用列表过滤）。
+        - DB 无行：内置映射优先，未命中再交 `resolve_skill` 走意图兜底。
         """
-        if agent_key in _V11_AGENT_KEYS:
-            dto = await self._registry.get_dto_by_key(agent_key)
-            if dto is not None and not dto.enabled:
+        if agent_key in _LEGACY_AGENT_KEYS:
+            return None if enabled and agent_key not in enabled_keys else get_skill_for_agent(agent_key)
+        dto = await self._registry.get_dto_by_key(agent_key)
+        if dto is not None:
+            if not dto.enabled:
                 return None
             return await resolve_skill(agent_key, registry=self._registry)
         if enabled and agent_key not in enabled_keys:
             return None
-        return get_skill_for_agent(agent_key)
+        return get_skill_for_agent(agent_key) or await resolve_skill(
+            agent_key, registry=self._registry
+        )
 
     # ---------- 执行 ----------
 
@@ -506,7 +520,7 @@ class AgentOrchestrator:
                     error_code = "AGENT_TIMEOUT"
                     status = "FAILED"
                     logger.warning("Agent %s 执行超时（>%ss）", key, AGENT_TIMEOUT_SECONDS)
-                except Exception as exc:  # noqa: BLE001 - 单 Agent 失败即整任务失败
+                except Exception as exc:
                     error_code = self._err_code(exc)
                     status = "FAILED"
                     logger.warning("Agent %s 执行异常：%s", key, exc)
@@ -557,7 +571,7 @@ class AgentOrchestrator:
                 )
                 try:
                     result = await self._run_subagent(key, skill, step_ctx)
-                except Exception as exc:  # noqa: BLE001 - 单子 Agent 失败降级
+                except Exception as exc:
                     results.append((key, exc))
                     continue
                 if result.answer:
@@ -585,7 +599,8 @@ class AgentOrchestrator:
             return _MergeOutcome("", [], {}, [], "FAILED", error_code)
 
         merged_chunks = self._merge_chunks(
-            [chunk for _, result in sub_results for chunk in result.chunks]
+            [chunk for _, result in sub_results for chunk in result.chunks],
+            top_k=_MULTI_AGENT_MERGE_TOP_K,
         )
         aggregated = self._aggregate_finished([result.finished for _, result in sub_results])
         if len(sub_results) < 2:
@@ -721,7 +736,7 @@ class AgentOrchestrator:
             async with SessionLocal() as tool_session:
                 payload = await self._search_tool(name, arguments, tool_session)
                 await tool_session.commit()
-        except Exception as exc:  # noqa: BLE001 - 单工具失败以错误内容回退给模型
+        except Exception as exc:
             logger.warning("读工具 %s 执行失败：%s", name, exc)
             return self._tool_message(
                 call_id, name, {"error": f"{type(exc).__name__}: {exc}"}
@@ -824,7 +839,7 @@ class AgentOrchestrator:
             if not text:
                 raise AiProviderUnavailableError("Master 汇总返回为空")
             return text, finished, True
-        except Exception:  # noqa: BLE001 - Master 失败降级为确定性合并
+        except Exception:
             logger.warning("Master 汇总失败，降级为确定性合并", exc_info=True)
             return self._deterministic_merge(sub_results), {}, False
 
@@ -907,7 +922,7 @@ class AgentOrchestrator:
             return None
         try:
             auth_ctx = await build_authorized_context(self._session, self._user, limit=10)
-        except Exception:  # noqa: BLE001 - 单测 mock session 或无个人表时静默降级
+        except Exception:
             logger.debug("加载用户授权上下文失败，跳过注入", exc_info=True)
             return None
         if not auth_ctx.preferences and not auth_ctx.memories:
@@ -931,10 +946,11 @@ class AgentOrchestrator:
         user_id = getattr(self._user, "id", None) if self._user is not None else None
         include_personal = user_id is not None and (
             intent.intent_type == "HYBRID"
-            or skill_id in ("knowledge_agent", "personal_assistant", "campus_rag")
+            or skill_id in _PERSONAL_RETRIEVAL_SKILLS
+            or skill_id == "campus_rag"
         )
         run_public = intent.intent_type in _RETRIEVAL_INTENTS
-        if not run_public and not (include_personal and skill_id == "knowledge_agent"):
+        if not run_public and not (include_personal and skill_id in _PERSONAL_RETRIEVAL_SKILLS):
             return []
         categories = getattr(skill, "knowledge_categories", None)
         try:
@@ -971,7 +987,7 @@ class AgentOrchestrator:
                         top_k=PERSONAL_TOP_K,
                         min_score=PERSONAL_MIN_SCORE,
                     )
-                except Exception:  # noqa: BLE001 - 单域异常不阻断公共问答
+                except Exception:
                     logger.warning("个人知识检索失败，降级为空列表", exc_info=True)
                     personal_chunks = []
 
@@ -1067,27 +1083,31 @@ class AgentOrchestrator:
         return chunks
 
     @staticmethod
-    def _merge_chunks(chunks: list[RetrievedChunk | UnifiedChunk]) -> list[RetrievedChunk | UnifiedChunk]:
+    def _merge_chunks(
+        chunks: list[RetrievedChunk | UnifiedChunk], *, top_k: int | None = None
+    ) -> list[RetrievedChunk | UnifiedChunk]:
         deduped: dict[str, RetrievedChunk | UnifiedChunk] = {}
         for chunk in chunks:
             current = deduped.get(chunk.chunk_id)
             if current is None or chunk.similarity > current.similarity:
                 deduped[chunk.chunk_id] = chunk
         ordered = sorted(deduped.values(), key=lambda item: item.similarity, reverse=True)
+        limit = settings.RETRIEVAL_TOP_K if top_k is None else int(top_k)
         if any(getattr(chunk, "scope", None) in ("PUBLIC", "PERSONAL") for chunk in ordered):
-            # 联合检索场景（G-08）：上限 8，且至少保留高分个人切片，避免被公共切片完全挤出
+            # 联合检索场景（G-08）：至少保留高分个人切片，避免被公共切片完全挤出
             personal_top = [c for c in ordered if getattr(c, "scope", None) == "PERSONAL"][:3]
             chosen = list(personal_top)
             seen_ids = {c.chunk_id for c in chosen}
+            cap = max(limit, UNIFIED_MAX_RESULTS)
             for chunk in ordered:
-                if len(chosen) >= UNIFIED_MAX_RESULTS:
+                if len(chosen) >= cap:
                     break
                 if chunk.chunk_id not in seen_ids:
                     chosen.append(chunk)
                     seen_ids.add(chunk.chunk_id)
             chosen.sort(key=lambda item: item.similarity, reverse=True)
             return chosen
-        return ordered[: settings.RETRIEVAL_TOP_K]
+        return ordered[:limit]
 
     async def _search_categories(
         self, embedding: list[float], categories: tuple[str, ...], session
@@ -1170,7 +1190,7 @@ class AgentOrchestrator:
                     .limit(1)
                 )
             ).first()
-        except Exception:  # noqa: BLE001 - 取不到 ID 不阻断回答
+        except Exception:
             logger.warning("查询 message_id 失败，执行日志 message_id 置空", exc_info=True)
             return None
         return row[0] if row is not None else None

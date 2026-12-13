@@ -157,9 +157,20 @@ async def send_assignment_reminder(
     if assignment.teacher_id != current_user.id:
         raise ForbiddenError("只能提醒本人发布的作业")
 
+    # 催交动作复用已注册的 publish_class_notice 写工具（其 in_tx 已支持 ASSIGNMENT_REMINDER），
+    # 强制对齐 notice_type/assignment_id 到路径归属，避免确认到非催交动作而落到「未知动作」。
+    overrides = dict(payload.overrides or {})
+    overrides["notice_type"] = "ASSIGNMENT_REMINDER"
+    overrides["assignment_id"] = str(assignment_id)
+    aligned = TeacherConfirmRequest(
+        task_id=payload.task_id,
+        confirmation_nonce=payload.confirmation_nonce,
+        overrides=overrides,
+    )
+
     data = await _forward_confirm(
-        payload,
-        expected_action_type="send_assignment_reminder",
+        aligned,
+        expected_action_type="publish_class_notice",
         session=session,
         current_user=current_user,
     )

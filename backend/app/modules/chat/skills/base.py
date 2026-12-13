@@ -10,7 +10,7 @@ from typing import Any
 
 from app.modules.chat.intent_router import IntentDecision
 from app.modules.chat.models import Conversation, Message
-from app.modules.chat.prompts import group_chunks_by_document
+from app.modules.chat.prompts import group_chunks_by_document, wrap_untrusted_text
 from app.modules.guides.models import ServiceGuide
 from app.modules.users.models import User
 
@@ -43,6 +43,36 @@ class StreamEvent:
 
     event: str
     data: dict
+
+
+# 单个前序 Agent 输出注入上限，避免串行链路把前序长文整体塞进后续上下文
+PRIOR_OUTPUT_MAX_CHARS = 3000
+
+
+def prior_output_sections(ctx: Any) -> list[str]:
+    """C-ORCH-CONTEXT@1 前序输出统一注入：逐条标注来源 Agent 并包入不可信沙箱。
+
+    SINGLE/PARALLEL 与串行首步 ``ctx.prior_outputs`` 为空，返回空列表。
+    """
+    prior = getattr(ctx, "prior_outputs", None) or {}
+    sections: list[str] = []
+    for agent_key, answer in prior.items():
+        text = str(answer or "").strip()
+        if not text:
+            continue
+        if len(text) > PRIOR_OUTPUT_MAX_CHARS:
+            text = text[:PRIOR_OUTPUT_MAX_CHARS] + "…"
+        sections.append(
+            wrap_untrusted_text(f"前序 Agent（{agent_key}）核查结果：\n{text}")
+        )
+    return sections
+
+
+def build_user_content(ctx: Any, *leading_sections: str) -> str:
+    """统一 user 消息拼装：前序 Agent 输出 → 既有前导上下文 → 当前问题（均过沙箱）。"""
+    parts = [*prior_output_sections(ctx), *(s for s in leading_sections if s)]
+    parts.append(wrap_untrusted_text(ctx.content))
+    return "\n\n".join(parts)
 
 
 def build_citations(chunks: list) -> list[dict]:

@@ -5,9 +5,11 @@
 内置五类 Agent 不可删除、`master` 不可禁用；跨租户一律 404。
 """
 
+import asyncio
 import time
 import uuid
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
@@ -17,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.exceptions import BadRequestError, NotFoundError
 from app.common.schemas import Envelope, PageData
+from app.core import net_guard
 from app.core.database import get_db
-from app.models import AgentRegistry, AgentRunLog, User
+from app.core.net_guard import UnsafeUrlError
+from app.models import AgentRegistry, AgentRunLog, AiModelConfig, User
 from app.modules.audit.service import AuditService
 from app.modules.chat.agents.admin_schemas import (
     AgentCreate,
@@ -34,13 +38,21 @@ try:  # C-AGENT-REGISTRY@1（S6-A 提供）；并行开发期允许先装配，�
 except ImportError:  # pragma: no cover - 仅并行未合并时触发
     AgentRegistryService = None  # type: ignore[assignment]
 
+from app.modules.chat.tools.registry import DEFAULT_AGENT_TOOLS, TOOL_REGISTRY
+
 admin_agents_router = APIRouter(
     prefix="/api/v1/admin",
     tags=["admin-agents"],
     dependencies=[Depends(require_roles("ADMIN"))],
 )
 
-BUILTIN_AGENT_KEYS = frozenset({"master", "campus_qa", "academic", "campus_life", "service"})
+# P1-04：内置 Agent 含 V1.0 五类 + V1.1 六 Agent，一律不可删除（仅可禁用）
+BUILTIN_AGENT_KEYS = frozenset(
+    {"master", "campus_qa", "academic", "campus_life", "service"} | set(DEFAULT_AGENT_TOOLS)
+)
+
+# P1-04：/test 的 endpoint 可达性探测超时（TCP 连通即可，不发起真实推理请求）
+_MODEL_ENDPOINT_PROBE_TIMEOUT_SECONDS = 3.0
 
 
 def _request_id(request: Request) -> str | None:
@@ -282,6 +294,30 @@ async def toggle_agent(
     )
 
 
+async def _probe_model_endpoint(base_url: str) -> str | None:
+    """探测绑定模型的 endpoint：静态出站校验 + TCP 连通性。返回 None 表示可达，否则失败原因。"""
+    try:
+        net_guard.validate_base_url_literal(base_url)
+    except UnsafeUrlError as exc:
+        return f"endpoint 不被允许：{exc}"
+    split = urlsplit((base_url or "").strip())
+    host = split.hostname or ""
+    port = split.port or (443 if split.scheme.lower() == "https" else 80)
+    try:
+        _reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port),
+            timeout=_MODEL_ENDPOINT_PROBE_TIMEOUT_SECONDS,
+        )
+    except (TimeoutError, OSError) as exc:
+        return f"endpoint 不可达（{host}:{port}）：{exc}"
+    writer.close()
+    try:
+        await writer.wait_closed()
+    except (TimeoutError, OSError):
+        pass
+    return None
+
+
 @admin_agents_router.post(
     "/agents/{agent_id}/test", response_model=Envelope[AgentTestResult]
 )
@@ -291,23 +327,58 @@ async def test_agent(
     session: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_user),
 ) -> Envelope[AgentTestResult]:
-    """最小连通性探测：校验配置可达性，失败返回 success=false 而不抛 5xx。"""
+    """真实探测：禁用 / 工具未注册 / 无可用模型 / endpoint 不可达分别返回 success=false。"""
     start = time.perf_counter()
     agent = await _get_agent(session, admin.tenant_id, agent_id)
-    if agent.enabled:
-        result = AgentTestResult(
-            success=True,
-            latency_ms=int((time.perf_counter() - start) * 1000),
-            message="Agent 配置有效，可参与调度",
+
+    def _result(success: bool, message: str) -> Envelope[AgentTestResult]:
+        return Envelope(
+            message="探测完成",
+            data=AgentTestResult(
+                success=success,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+                message=message,
+            ),
+            request_id=_request_id(request),
         )
-    else:
-        result = AgentTestResult(
-            success=False,
-            latency_ms=int((time.perf_counter() - start) * 1000),
-            message="Agent 已禁用，不参与调度",
+
+    if not agent.enabled:
+        return _result(False, "Agent 已禁用，不参与调度")
+
+    missing_tools = [
+        name for name in (agent.tool_whitelist or []) if TOOL_REGISTRY.get(str(name)) is None
+    ]
+    if missing_tools:
+        return _result(False, f"工具白名单存在未注册工具：{', '.join(missing_tools)}")
+
+    model_type = agent.model_type or "CHAT"
+    configs = list(
+        (
+            await session.execute(
+                select(AiModelConfig).where(
+                    AiModelConfig.tenant_id == admin.tenant_id,
+                    AiModelConfig.model_type == model_type,
+                    AiModelConfig.priority_role.in_(("PRIMARY", "BACKUP")),
+                )
+            )
         )
-    return Envelope(
-        message="探测完成", data=result, request_id=_request_id(request)
+        .scalars()
+        .all()
+    )
+    if not configs:
+        return _result(
+            False, f"无可用模型配置（model_type={model_type}），请先在 AI 模型管理中启用主/备模型"
+        )
+    config = sorted(configs, key=lambda item: 0 if item.priority_role == "PRIMARY" else 1)[0]
+
+    unreachable = await _probe_model_endpoint(config.base_url or "")
+    if unreachable is not None:
+        return _result(False, f"模型配置「{config.name}」{unreachable}")
+
+    return _result(
+        True,
+        f"Agent 配置有效：模型「{config.name}」endpoint 可达，"
+        f"{len(agent.tool_whitelist or [])} 个工具均已注册，可参与调度",
     )
 
 

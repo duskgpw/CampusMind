@@ -8,13 +8,13 @@ from app.modules.chat.prompts import (
     SYSTEM_RULES_BLOCK,
     wrap_history_messages,
     wrap_untrusted_docs,
-    wrap_untrusted_text,
 )
 from app.modules.chat.skills.base import (
     BaseAgentSkill,
     SkillContext,
     StreamEvent,
     build_citations,
+    build_user_content,
     finished_event,
 )
 from app.modules.chat.skills.configurable import resolve_duty_prompt
@@ -40,7 +40,7 @@ def _build_messages(ctx: SkillContext) -> list[dict]:
     messages: list[dict] = [
         {"role": "system", "content": "\n".join(system_parts)},
         *wrap_history_messages(ctx.history),
-        {"role": "user", "content": wrap_untrusted_text(ctx.content)},
+        {"role": "user", "content": build_user_content(ctx)},
     ]
     return messages
 

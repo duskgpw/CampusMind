@@ -100,6 +100,27 @@ class PersonalKnowledgeService:
                 "个人文档总容量已达上限（200MB），请删除后再上传"
             )
 
+    async def _current_total_bytes(self) -> int:
+        total = (
+            await self.session.execute(
+                select(func.coalesce(func.sum(PersonalDocument.file_size_bytes), 0)).where(
+                    PersonalDocument.owner_id == self.owner_id,
+                    PersonalDocument.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one()
+        return int(total or 0)
+
+    async def recheck_total_bytes(self, incoming_size: int) -> None:
+        """读取文件流后的容量复检：``total_bytes + incoming_size`` 不得超过 200MB。
+
+        预检发生在读流之前，仅判断当前总量；读入后按「读入后的目标总量」再判一次，
+        堵住「预检通过但本次上传把总量顶破上限」的窗口，超限 413 且不落库、不写盘。
+        """
+        total_bytes = await self._current_total_bytes()
+        if total_bytes + incoming_size > PERSONAL_MAX_TOTAL_BYTES:
+            raise FileTooLargeError("个人文档总容量将超过 200MB 上限，请删除后再上传")
+
     # ---------- 文档 ----------
 
     async def _ensure_not_duplicate(self, file_hash: str) -> None:
@@ -170,6 +191,7 @@ class PersonalKnowledgeService:
         self.ensure_file_size(len(file_bytes))
         if not file_bytes:
             raise BadRequestError("上传文件为空")
+        await self.recheck_total_bytes(len(file_bytes))
 
         file_hash = hashlib.sha256(file_bytes).hexdigest()
         await self._ensure_not_duplicate(file_hash)
