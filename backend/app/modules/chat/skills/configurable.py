@@ -204,7 +204,8 @@ class ConfigurableToolSkill(BaseAgentSkill):
                 "回答个人规划、推荐或偏好相关问题时须主动遵循并说明，同时仍严禁编造未检索到的校园规定。",
             ]
         if ctx.tool_results:
-            system_parts += ["", ctx.tool_results]
+            # 工具结果是外部不可信数据，进 system 前统一经转义沙箱，防止返回值注入指令或闭合标签
+            system_parts += ["", wrap_untrusted_text(ctx.tool_results)]
         messages: list[dict] = [
             {"role": "system", "content": "\n".join(system_parts)},
             *wrap_history_messages(ctx.history),

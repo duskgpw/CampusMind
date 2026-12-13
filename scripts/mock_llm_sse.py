@@ -28,6 +28,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EMB_DIM = 1024
+# 单请求体上限 1MB：防止无鉴权服务被超大 Content-Length 拖垮内存/线程
+MAX_BODY_BYTES = 1024 * 1024
 
 
 def decide_mode(model: str, last_user: str) -> str:
@@ -53,11 +55,17 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("[mock] " + (fmt % args) + "\n")
         sys.stderr.flush()
 
-    def _read_json(self) -> dict:
+    def _read_json(self) -> dict | None:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
+        if length > MAX_BODY_BYTES:
+            self._send_json(
+                413,
+                {"error": {"message": "request body too large", "type": "invalid_request_error"}},
+            )
+            return None
         raw = self.rfile.read(length) if length else b"{}"
         try:
             return json.loads(raw or b"{}")
@@ -100,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         body = self._read_json()
+        if body is None:
+            return
         path = self.path.split("?")[0].rstrip("/")
         model = str(body.get("model") or "")
         stream = bool(body.get("stream", False))
@@ -214,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="CampusMind mock LLM SSE server")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8790)
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), Handler)

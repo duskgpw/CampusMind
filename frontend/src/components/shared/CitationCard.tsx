@@ -1,6 +1,6 @@
 import { ExternalLink, FileText } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
+import { cn, safeExternalUrl } from '@/lib/utils';
 import type { Citation } from '@/types';
 
 export interface CitationCardProps {
@@ -12,6 +12,8 @@ export interface CitationCardProps {
 
 /** AI 回答的可点击来源卡片:标题/发布单位/发布日期/原文摘要,有官网链接时可跳转 */
 export function CitationCard({ citation, index, className }: CitationCardProps) {
+  // 非 http(s) 链接（javascript:、data: 等）降级为纯文本，避免 XSS/协议注入
+  const safeUrl = safeExternalUrl(citation.source_url);
   const header = (
     <>
       {(typeof citation.index === 'number' || typeof index === 'number') && (
@@ -21,7 +23,7 @@ export function CitationCard({ citation, index, className }: CitationCardProps) 
       )}
       <FileText className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{citation.title}</span>
-      {citation.source_url && <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />}
+      {safeUrl && <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />}
     </>
   );
 
@@ -32,9 +34,9 @@ export function CitationCard({ citation, index, className }: CitationCardProps) 
         className,
       )}
     >
-      {citation.source_url ? (
+      {safeUrl ? (
         <a
-          href={citation.source_url}
+          href={safeUrl}
           target="_blank"
           rel="noopener noreferrer"
           title={citation.title}

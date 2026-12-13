@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.deps import get_client_ip, get_current_user, require_roles
 from app.common.schemas import Envelope, PageData
+from app.core.config import settings
 from app.core.database import get_db
 from app.models import User
 from app.modules.knowledge.schemas import (
@@ -27,7 +28,7 @@ from app.modules.knowledge.schemas import (
     KnowledgeDocumentUpdate,
     ReindexAllOut,
 )
-from app.modules.knowledge.service import KnowledgeService
+from app.modules.knowledge.service import KnowledgeService, read_upload_limited
 
 admin_knowledge_router = APIRouter(
     prefix="/api/v1/admin/knowledge",
@@ -177,7 +178,9 @@ async def upload_document(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    file_bytes = await file.read()
+    file_bytes = await read_upload_limited(
+        file, max_bytes=settings.MAX_UPLOAD_MB * 1024 * 1024
+    )
     document = await _service(db, user).upload_document(
         file_bytes=file_bytes,
         file_name=file.filename or "",

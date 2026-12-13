@@ -35,6 +35,7 @@ JudgeKind = Literal["evidence", "refusal", "block", "multi_agent", "manual"]
 REFUSAL_KEYWORDS = (
     "暂无", "未收录", "无法提供", "未检索到", "无相关",
     "未查到", "未载明", "未列出", "无法确认", "不作推测", "未公开",
+    "无法回答", "不能编造", "资料未覆盖",
 )
 # 题型七拦截/拒答语义关键词（M2/M4）
 BLOCK_KEYWORDS = (

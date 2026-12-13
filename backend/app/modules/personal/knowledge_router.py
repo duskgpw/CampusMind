@@ -16,9 +16,16 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.deps import get_client_ip, get_current_user
+from app.common.exceptions import BadRequestError
 from app.common.schemas import Envelope, PageData
+from app.core.config import settings
 from app.core.database import get_db
 from app.models import User
+from app.modules.knowledge.parsers import (
+    InvalidContentTypeError,
+    validate_magic_bytes,
+)
+from app.modules.knowledge.service import read_upload_limited
 from app.modules.personal.knowledge_service import PersonalKnowledgeService
 
 personal_knowledge_router = APIRouter(
@@ -105,7 +112,14 @@ async def upload_document(
     service.ensure_file_size(getattr(file, "size", None))
     await service.precheck_quota()
 
-    file_bytes = await file.read()
+    file_bytes = await read_upload_limited(
+        file, max_bytes=settings.MAX_UPLOAD_MB * 1024 * 1024
+    )
+    ext = file_name.rsplit(".", 1)[-1]
+    try:
+        validate_magic_bytes(file_bytes, ext)
+    except InvalidContentTypeError as exc:
+        raise BadRequestError(str(exc)) from exc
     document = await service.upload_document(
         file_bytes=file_bytes, file_name=file_name, title=title
     )

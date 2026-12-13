@@ -51,6 +51,9 @@ _MAX_ATTEMPTS = 2
 # Embedding 为非流式批量请求，不受"首包 8s"约束；高并发下 TLS 握手偶发排队，
 # 单独放宽连接/写入/池等待超时，避免 worker 批量向量化时 ConnectTimeout 误判失败
 EMBEDDING_CONNECT_TIMEOUT_SECONDS = 20.0
+# S-M3：上游响应体/单行字节硬上限，防止异常上游返回超大响应或超长行导致 OOM
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024   # 非流式响应体累计上限：8MiB
+MAX_LINE_BYTES = 1 * 1024 * 1024       # 流式 SSE 单行上限：1MiB
 
 
 class _StreamInterruptedError(Exception):
@@ -325,8 +328,25 @@ class LLMGateway:
                         chunks.append(delta)
                         yielded_any = True
                         yield StreamChunk(delta=delta)
-            except Exception as exc:
+            except (asyncio.CancelledError, GeneratorExit):
+                # S-M5：客户端断连/生成器被关闭（BaseException）时关闭上游流并补写 FAILED 流水，
+                # 保证不泄漏上游连接、计费可见，随后向外传播原始退出信号
                 await self._close_stream(aiter)
+                try:
+                    await self._log_usage(
+                        config=config,
+                        usage_type=usage_type,
+                        status="FAILED",
+                        is_fallback=is_fallback,
+                        error_code="CLIENT_ABORTED",
+                        error_detail="客户端已断开",
+                        latency_ms=self._elapsed_ms(start),
+                    )
+                except BaseException:
+                    # 断连清理阶段：补写流水失败不得阻断后续关闭/传播
+                    pass
+                raise
+            except Exception as exc:
                 if yielded_any:
                     # 已向调用方吐出正文：只能报错（SSE error 帧），绝不切换备用
                     await self._log_usage(
@@ -352,6 +372,8 @@ class LLMGateway:
                 )
                 last_error = exc
                 continue
+            finally:
+                await self._close_stream(aiter)
             content = "".join(chunks)
             tool_calls = self._finalize_tool_calls(tool_calls_acc)
             prompt_tokens, completion_tokens = self._tokens_from(upstream_usage, messages, content)
@@ -430,7 +452,7 @@ class LLMGateway:
             try:
                 response.raise_for_status()
                 completed = False
-                async for raw_line in response.aiter_lines():
+                async for raw_line in self._iter_limited_lines(response):
                     line = raw_line.strip()
                     if not line.startswith("data:"):
                         continue
@@ -443,6 +465,9 @@ class LLMGateway:
                     except json.JSONDecodeError:
                         continue
                     usage = obj.get("usage")
+                    # S-M4：上游 usage 非 dict（字符串/数字/数组）时规整为 None，避免后续取值抛错
+                    if not isinstance(usage, dict):
+                        usage = None
                     delta_content = ""
                     tool_deltas = None
                     choices = obj.get("choices") or []
@@ -501,9 +526,10 @@ class LLMGateway:
             response = await client.send(request, stream=True)
             try:
                 response.raise_for_status()
-                # 首包（响应头）8s；响应头到达后按配置的总超时放宽读取
+                # 首包（响应头）8s；响应头到达后按配置的总超时放宽读取；累计字节受上限约束
                 body = await asyncio.wait_for(
-                    response.aread(), timeout=self._upstream_read_timeout(config)
+                    self._read_limited_body(response),
+                    timeout=self._upstream_read_timeout(config),
                 )
             finally:
                 await response.aclose()
@@ -511,7 +537,8 @@ class LLMGateway:
         choices = data.get("choices") or []
         content = ""
         tool_calls: list[dict] | None = None
-        usage: dict = dict(data.get("usage") or {})
+        raw_usage = data.get("usage")
+        usage: dict = dict(raw_usage) if isinstance(raw_usage, dict) else {}
         if choices:
             message = choices[0].get("message") or {}
             content = message.get("content") or ""
@@ -546,15 +573,17 @@ class LLMGateway:
             try:
                 response.raise_for_status()
                 body = await asyncio.wait_for(
-                    response.aread(), timeout=self._upstream_read_timeout(config)
+                    self._read_limited_body(response),
+                    timeout=self._upstream_read_timeout(config),
                 )
             finally:
                 await response.aclose()
         data = json.loads(body)
         items = sorted(data.get("data") or [], key=lambda item: item.get("index", 0))
         vectors = [list(item["embedding"]) for item in items]
-        usage = data.get("usage") or {}
-        return vectors, int(usage.get("prompt_tokens") or 0)
+        usage = data.get("usage")
+        prompt_tokens = int(usage.get("prompt_tokens") or 0) if isinstance(usage, dict) else 0
+        return vectors, prompt_tokens
 
     # ---------- 公共辅助 ----------
 
@@ -565,8 +594,47 @@ class LLMGateway:
             return
         try:
             await close()
-        except Exception:
+        except BaseException:
+            # 关闭清理阶段吞掉所有异常（含取消断连），避免覆盖原始退出信号
             pass
+
+    @staticmethod
+    async def _read_limited_body(response: httpx.Response) -> bytes:
+        """累计读取非流式响应体，超过 MAX_RESPONSE_BYTES 即中断并抛错（防 OOM）。"""
+        total = 0
+        parts: list[bytes] = []
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > MAX_RESPONSE_BYTES:
+                raise AiProviderUnavailableError(
+                    f"上游响应体超过上限 {MAX_RESPONSE_BYTES} 字节"
+                )
+            parts.append(chunk)
+        return b"".join(parts)
+
+    @staticmethod
+    async def _iter_limited_lines(response: httpx.Response) -> AsyncIterator[str]:
+        """按行解码流式响应，单行超过 MAX_LINE_BYTES 即抛 _StreamInterruptedError（防超长行 OOM）。"""
+        buffer = b""
+        async for chunk in response.aiter_bytes():
+            buffer += chunk
+            while True:
+                newline = buffer.find(b"\n")
+                if newline == -1:
+                    break
+                line = buffer[:newline]
+                buffer = buffer[newline + 1 :]
+                if line.endswith(b"\r"):
+                    line = line[:-1]
+                if len(line) > MAX_LINE_BYTES:
+                    raise _StreamInterruptedError("上游流式响应单行超过 MAX_LINE_BYTES 上限")
+                yield line.decode("utf-8", errors="replace")
+            if len(buffer) > MAX_LINE_BYTES:
+                raise _StreamInterruptedError("上游流式响应单行超过 MAX_LINE_BYTES 上限")
+        if buffer:
+            if len(buffer) > MAX_LINE_BYTES:
+                raise _StreamInterruptedError("上游流式响应单行超过 MAX_LINE_BYTES 上限")
+            yield buffer.decode("utf-8", errors="replace")
 
     def _headers(self, config: AiModelConfig) -> dict[str, str]:
         return {
@@ -740,8 +808,18 @@ class LLMGateway:
     def _tokens_from(
         self, usage: dict | None, messages: list[dict], completion_text: str
     ) -> tuple[int, int]:
-        if usage:
-            return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+        # S-M4：usage 非 dict（字符串/数字/数组）时不得抛 AttributeError，回退本地估算仍计费；
+        # 仅当 usage 明确携带 token 字段时才采用上游值，避免空/异常 usage 导致计费为 0（绕过）
+        if isinstance(usage, dict) and (
+            "prompt_tokens" in usage or "completion_tokens" in usage
+        ):
+            try:
+                return (
+                    int(usage.get("prompt_tokens") or 0),
+                    int(usage.get("completion_tokens") or 0),
+                )
+            except (TypeError, ValueError):
+                pass
         prompt = sum(self._count_tokens(str(m.get("content") or "")) for m in messages)
         return prompt, self._count_tokens(completion_text)
 

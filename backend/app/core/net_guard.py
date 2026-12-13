@@ -74,7 +74,15 @@ def _is_safe_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
+    # IPv4-mapped IPv6（::ffff:a.b.c.d）的 is_global 判定不可靠，先归一化为 IPv4 再校验
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
     if str(ip) in _METADATA_IPS:
+        return False
+    # 以 is_global 兜底：非全局地址（含 CGNAT 100.64.0.0/10、保留段、私网等）一律拒绝，
+    # 避免仅靠显式网段枚举遗漏 CGNAT 等特殊段造成 SSRF 纵深缺口
+    if not ip.is_global:
         return False
     return not (
         ip.is_loopback

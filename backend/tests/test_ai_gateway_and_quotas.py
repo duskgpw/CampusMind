@@ -859,3 +859,138 @@ async def test_admin_put_quota_policies_create_and_update_returns_200(client, db
     assert update_resp.status_code == 200, update_resp.text
     assert update_resp.json()["data"][0]["daily_request_limit"] == 45
     assert update_resp.json()["data"][0]["updated_at"]
+
+# ---------- 第三阶段 S-M1/S-M3/S-M4/S-M5：网关与网络健壮性 ----------
+
+
+async def test_ssrf_guard_rejects_cgnat_and_non_global():
+    """S-M1：is_global 兜底，CGNAT 100.64.0.0/10（含 IPv4-mapped 形式）一律拒绝。"""
+    for addr in ("100.64.0.1", "100.127.255.254"):
+        with pytest.raises(UnsafeUrlError):
+            validate_base_url_literal(f"http://{addr}/v1")
+    with pytest.raises(UnsafeUrlError):
+        validate_base_url_literal("http://[::ffff:100.64.0.1]/v1")
+    # 公网字面量仍放行（不误伤合法目标）
+    validate_base_url_literal("http://8.8.8.8/v1")
+
+
+async def test_non_stream_response_over_limit_raises(db_session, monkeypatch):
+    """S-M3：非流式响应体累计超 MAX_RESPONSE_BYTES 时抛错并写 FAILED 流水。"""
+    monkeypatch.setattr(gateway_module, "MAX_RESPONSE_BYTES", 100)
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="oversize-chat",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "x" * 500}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    with pytest.raises(AiProviderUnavailableError):
+        await LLMGateway(db_session, tenant_id).chat_completion(
+            messages=[{"role": "user", "content": "x"}]
+        )
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1 and logs[0].status == "FAILED"
+
+
+async def test_stream_line_over_limit_raises(db_session, monkeypatch):
+    """S-M3：流式单行超 MAX_LINE_BYTES 时中断并写 FAILED 流水。"""
+    monkeypatch.setattr(gateway_module, "MAX_LINE_BYTES", 100)
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://primary.example/v1", model_name="oversize-line",
+    )
+
+    def handler(request):
+        big = ("data: " + "x" * 500 + "\n\n").encode("utf-8")
+        return httpx.Response(200, content=big, headers={"content-type": "text/event-stream"})
+
+    _install_offline_outbound(monkeypatch, handler)
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "x"}]
+        ):
+            pass
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1 and logs[0].status == "FAILED"
+
+
+async def test_non_dict_usage_falls_back_without_bypassing_billing(db_session, monkeypatch):
+    """S-M4：上游 usage 非 dict 时不抛 AttributeError，回退本地估算仍计费（不绕过）。"""
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="bad-usage",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(
+                '{"choices":[{"delta":{"content":"回答"},"finish_reason":"stop"}],"usage":"oops"}',
+                "[DONE]",
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    chunks = [
+        c
+        async for c in LLMGateway(db_session, tenant_id).chat_completion_stream(
+            messages=[{"role": "user", "content": "你好"}]
+        )
+    ]
+    assert "".join(c.delta for c in chunks if c.delta) == "回答"
+    finished = [c for c in chunks if c.finished]
+    assert finished and finished[0].result.prompt_tokens > 0
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1 and logs[0].status == "SUCCESS"
+    assert logs[0].total_tokens > 0
+
+
+async def test_client_abort_closes_stream_and_logs_client_aborted(db_session, monkeypatch):
+    """S-M5：客户端断连（生成器被关闭）时关闭上游流并补写 FAILED(CLIENT_ABORTED)。"""
+    tenant_id = await _get_tenant_id(db_session)
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="abort-chat",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(
+                '{"choices":[{"delta":{"content":"第一帧"}}]}',
+                '{"choices":[{"delta":{"content":"第二帧"}}]}',
+                "[DONE]",
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    gen = LLMGateway(db_session, tenant_id).chat_completion_stream(
+        messages=[{"role": "user", "content": "x"}]
+    )
+    first = await gen.__anext__()
+    assert first.delta == "第一帧"
+    await gen.aclose()  # 模拟客户端断开
+
+    await db_session.commit()
+    logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].status == "FAILED" and logs[0].error_code == "CLIENT_ABORTED"

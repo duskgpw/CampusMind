@@ -3,6 +3,22 @@ import type { Citation } from '@/types';
 
 const FRAME_SEPARATOR = /\r?\n\r?\n/;
 
+/** 单个 SSE 帧的字节上限（1 MiB），超限即中止，防止异常上游撑爆内存 */
+export const MAX_FRAME_BYTES = 1024 * 1024;
+/** 未成帧缓冲区的字节上限（4 MiB），超限即中止（如对端持续输出无分隔符数据） */
+export const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+
+/** SSE 帧/缓冲超限的可识别错误，code 便于上层区分于普通网络错误 */
+export class SSEStreamLimitError extends Error {
+  constructor(
+    public readonly code: 'SSE_FRAME_TOO_LARGE' | 'SSE_BUFFER_TOO_LARGE',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SSEStreamLimitError';
+  }
+}
+
 /** meta 帧（API_SPECIFICATION.md §4.2；stage/agents 为 api-contract 约定的向后兼容可选字段） */
 export interface SSEMeta {
   user_message_id: string;
@@ -103,6 +119,8 @@ export async function streamSSE(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
+  const encoder = new TextEncoder();
+  const byteLength = (s: string) => encoder.encode(s).byteLength;
   let buffer = '';
 
   const dispatch = (rawFrame: string) => {
@@ -161,10 +179,34 @@ export async function streamSSE(
       while ((sep = FRAME_SEPARATOR.exec(buffer)) !== null) {
         const frame = buffer.slice(0, sep.index);
         buffer = buffer.slice(sep.index + sep[0].length);
+        if (byteLength(frame) > MAX_FRAME_BYTES) {
+          throw new SSEStreamLimitError(
+            'SSE_FRAME_TOO_LARGE',
+            `SSE 单帧超过上限（${MAX_FRAME_BYTES} 字节）`,
+          );
+        }
         if (frame.trim()) dispatch(frame);
       }
+      if (byteLength(buffer) > MAX_BUFFER_BYTES) {
+        throw new SSEStreamLimitError(
+          'SSE_BUFFER_TOO_LARGE',
+          `SSE 缓冲区超过上限（${MAX_BUFFER_BYTES} 字节）`,
+        );
+      }
     }
-    if (buffer.trim()) dispatch(buffer);
+    if (buffer.trim()) {
+      if (byteLength(buffer) > MAX_FRAME_BYTES) {
+        throw new SSEStreamLimitError(
+          'SSE_FRAME_TOO_LARGE',
+          `SSE 单帧超过上限（${MAX_FRAME_BYTES} 字节）`,
+        );
+      }
+      dispatch(buffer);
+    }
+  } catch (err) {
+    // 超限或读取中断时主动取消底层流，避免继续占用连接与内存
+    await reader.cancel().catch(() => undefined);
+    throw err;
   } finally {
     reader.releaseLock();
   }

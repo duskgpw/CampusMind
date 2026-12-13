@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fastapi import UploadFile
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +18,10 @@ from app.common.exceptions import BadRequestError, FileTooLargeError, NotFoundEr
 from app.core.config import settings
 from app.models import KnowledgeCategory, KnowledgeChunk, KnowledgeDocument
 from app.modules.audit.service import AuditService
+from app.modules.knowledge.parsers import (
+    InvalidContentTypeError,
+    validate_magic_bytes,
+)
 from app.modules.knowledge.schemas import (
     KnowledgeCategoryCreate,
     KnowledgeCategoryUpdate,
@@ -28,6 +33,24 @@ logger = logging.getLogger("app.knowledge.service")
 
 _ALLOWED_EXTS = {"pdf", "docx", "txt", "md"}
 _CHUNK_PREVIEW_LIMIT = 5
+_UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1MiB 分块读取，累计超限即中止（S-M2/S-M7）
+
+
+async def read_upload_limited(file: UploadFile, *, max_bytes: int) -> bytes:
+    """分块读取上传流并在累计超限前中断，不依赖 UploadFile.size。"""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise FileTooLargeError(
+                f"上传文档超过 {max_bytes // (1024 * 1024)}MB 限制"
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class KnowledgeService:
@@ -221,6 +244,10 @@ class KnowledgeService:
         ext = Path(file_name).suffix.lstrip(".").lower()
         if ext not in _ALLOWED_EXTS:
             raise BadRequestError("仅支持 pdf / docx / txt / md 格式的文档")
+        try:
+            validate_magic_bytes(file_bytes, ext)
+        except InvalidContentTypeError as exc:
+            raise BadRequestError(str(exc)) from exc
         max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
         if len(file_bytes) > max_bytes:
             raise FileTooLargeError(

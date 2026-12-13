@@ -10,10 +10,14 @@ import pytest
 from docx import Document as DocxDocument
 from sqlalchemy import select
 
+from app.common.exceptions import FileTooLargeError
 from app.core.config import settings
 from app.models import KnowledgeChunk, KnowledgeDocument, Tenant
+from app.modules.knowledge import parsers
+from app.modules.knowledge.parsers import DocxArchiveTooLargeError
 from app.modules.knowledge.retriever import KnowledgeRetriever
-from app.modules.knowledge.tasks import process_document
+from app.modules.knowledge.service import read_upload_limited
+from app.modules.knowledge.tasks import _RETRY_LIMIT, process_document
 from tests.conftest import (
     TEST_TENANT_CODE,
     admin_headers,
@@ -200,3 +204,75 @@ async def test_delete_document_cascades_chunks_and_disk_file(
     ).scalars().all()
     assert remaining == []
     assert not os.path.exists(disk_path)
+
+class _FakeUpload:
+    """模拟 file.size=None 的上传流，用于验证分块硬上限不依赖前置 size。"""
+
+    def __init__(self, data: bytes) -> None:
+        self._buffer = BytesIO(data)
+        self.size = None
+
+    async def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
+
+
+async def test_read_upload_limited_enforces_cap_when_size_none():
+    """S-M2/S-M7：file.size=None 时仍按累计字节硬中断，超限抛 413。"""
+    payload = b"a" * (1024 * 1024 + 1)
+    with pytest.raises(FileTooLargeError):
+        await read_upload_limited(_FakeUpload(payload), max_bytes=1024 * 1024)
+
+    ok = await read_upload_limited(_FakeUpload(b"hello"), max_bytes=1024 * 1024)
+    assert ok == b"hello"
+
+
+async def test_admin_upload_over_limit_returns_413(
+    client, db_session, mock_llm, monkeypatch
+):
+    """S-M2：分块读取累计超过 MAX_UPLOAD_MB 时返回 413 FILE_TOO_LARGE。"""
+    monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
+    _, admin_h = await admin_headers(db_session)
+    resp = await client.post(
+        "/api/v1/admin/knowledge/documents",
+        data={"title": "超限文档", "effective_status": "ACTIVE"},
+        files={"file": ("big.txt", b"a" * (1024 * 1024 + 1), "text/plain")},
+        headers=admin_h,
+    )
+    assert resp.status_code == 413, resp.text
+    assert resp.json()["code"] == "FILE_TOO_LARGE"
+
+
+async def test_upload_rejects_fake_extension_by_magic_bytes(client, db_session, mock_llm):
+    """S-M11：扩展名与内容不符（PDF 内容伪装成 .docx）应 400 拒绝且错误信息明确。"""
+    _, admin_h = await admin_headers(db_session)
+    resp = await client.post(
+        "/api/v1/admin/knowledge/documents",
+        data={"title": "伪造类型", "effective_status": "ACTIVE"},
+        files={"file": ("fake.docx", b"%PDF-1.7 fake body", "application/octet-stream")},
+        headers=admin_h,
+    )
+    assert resp.status_code == 400, resp.text
+    body = resp.json()
+    assert body["code"] == "BAD_REQUEST"
+    assert "不符" in body["message"]
+
+
+async def test_oversized_docx_raises_before_decompress(tmp_path, monkeypatch):
+    """S-M12：解压总量超限时在解压前抛错，避免 ZIP 炸弹 OOM。"""
+    monkeypatch.setattr(parsers, "_MAX_DOCX_UNCOMPRESSED_BYTES", 2048)
+    path = tmp_path / "bomb.docx"
+    path.write_bytes(_docx_bytes(["x" * 5000]))
+    with pytest.raises(DocxArchiveTooLargeError):
+        parsers.extract_pages(path, "docx")
+
+
+async def test_oversized_docx_marks_failed_not_oom(client, db_session, mock_llm, monkeypatch):
+    """S-M12：超大 DOCX 最终判定 FAILED（重试耗尽）而非 OOM 崩溃。"""
+    monkeypatch.setattr(parsers, "_MAX_DOCX_UNCOMPRESSED_BYTES", 2048)
+    _, admin_h = await admin_headers(db_session)
+    doc = await upload_knowledge_document(
+        client, admin_h, filename="bomb.docx", content=_docx_bytes(["y" * 5000])
+    )
+    await process_document({"job_try": _RETRY_LIMIT}, str(doc["id"]))
+    refreshed = await _load_document(db_session, doc["id"])
+    assert refreshed.processing_status == "FAILED"

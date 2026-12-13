@@ -14,7 +14,7 @@
 
 import http from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { URL } from 'node:url';
 
 function parseArgs(argv) {
@@ -72,17 +72,34 @@ function proxy(req, res) {
   req.pipe(upstream);
 }
 
+function badRequest(res) {
+  res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('400 Bad Request');
+}
+
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-  let rel = normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
-  let filePath = join(args.dist, rel);
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    // 畸形百分号编码（如 '%'、'%E0%A4'）会抛 URIError，拒绝而不是让进程崩溃
+    badRequest(res);
+    return;
+  }
+  const distRoot = resolve(args.dist);
+  // 以 dist 为根解析绝对路径，再校验前缀：'..' 逃逸一律 400，绝不读取 dist 之外的文件
+  let filePath = resolve(distRoot, '.' + (urlPath.startsWith('/') ? urlPath : '/' + urlPath));
+  if (filePath !== distRoot && !filePath.startsWith(distRoot + sep)) {
+    badRequest(res);
+    return;
+  }
   if (urlPath === '/' || (existsSync(filePath) && statSync(filePath).isDirectory())) {
     filePath = join(filePath, 'index.html');
   }
   if (!existsSync(filePath) || !statSync(filePath).isFile()) {
     // SPA 回退：无扩展名路径一律回 index.html
     if (!extname(urlPath)) {
-      filePath = join(args.dist, 'index.html');
+      filePath = join(distRoot, 'index.html');
     }
   }
   if (!existsSync(filePath)) {
@@ -92,7 +109,14 @@ function serveStatic(req, res) {
   }
   const type = MIME[extname(filePath).toLowerCase()] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-  createReadStream(filePath).pipe(res);
+  const stream = createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end('500 Internal Server Error');
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {
