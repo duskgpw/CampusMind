@@ -129,8 +129,10 @@ async def test_identity_args_are_dropped_and_write_only_returns_pending(db_sessi
     pending = write_result.pending_writes[0]
     assert pending["action_type"] == "create_personal_task"
     assert pending["payload"]["title"] == "复习数据结构"
-    # 仅返回清洗后的 LLM 入参草案：伪造身份字段已丢弃（身份由草案创建方按 ctx 注入）
-    assert pending["payload"] == {"title": "复习数据结构"}
+    # P0-01（Batch1B）：payload 现为 handler 标准化后的完整草稿（含 description/时间等空值字段），
+    # 身份字段仍必须由草案创建方按 ctx 注入，LLM 伪造值不得进入
+    assert pending["payload"]["title"] == "复习数据结构"
+    assert set(pending["payload"]) >= {"title"}
     assert "user_id" not in pending["payload"]
     assert "tenant_id" not in pending["payload"]
 

@@ -27,7 +27,12 @@ function summarizeResult(payload: Record<string, unknown> | null): string[] {
   if (!payload) return [];
   const parts: string[] = [];
   if (payload.order_no != null) parts.push(`订单号：${String(payload.order_no)}`);
-  if (payload.recipient_count != null) parts.push(`通知人数：${String(payload.recipient_count)}`);
+  // 执行结果可能将业务字段包裹在 data 下，兼容读取两种结构
+  const data = payload.data;
+  const nested =
+    data && typeof data === 'object' ? (data as Record<string, unknown>).recipient_count : undefined;
+  const recipientCount = nested ?? payload.recipient_count;
+  if (recipientCount != null) parts.push(`通知人数：${String(recipientCount)}`);
   return parts;
 }
 

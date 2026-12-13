@@ -49,6 +49,7 @@ class KnowledgeChunkPreviewOut(BaseModel):
     chunk_index: int
     page_number: int | None
     content: str
+    token_count: int
 
 
 class KnowledgeDocumentOut(BaseModel):

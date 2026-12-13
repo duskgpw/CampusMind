@@ -18,6 +18,7 @@ from app.common.exceptions import (
     RateLimitedError,
 )
 from app.core import net_guard
+from app.core.database import SessionLocal
 from app.core.net_guard import UnsafeUrlError, make_safe_target, validate_base_url_literal
 from app.core.redis import get_redis
 from app.core.security import encrypt_api_key, mask_api_key
@@ -994,3 +995,99 @@ async def test_client_abort_closes_stream_and_logs_client_aborted(db_session, mo
     logs = (await db_session.execute(select(AiUsageLog))).scalars().all()
     assert len(logs) == 1
     assert logs[0].status == "FAILED" and logs[0].error_code == "CLIENT_ABORTED"
+
+# ---------- P1-02：独立短事务落库 / 断连计费 / token 回退 ----------
+
+
+async def test_client_aborted_log_survives_rollback_and_counts_quota(db_session, monkeypatch):
+    """P1-02：断连流水走独立短事务，调用方回滚后仍存在，且按"实际输出"计入当日用量。"""
+    tenant_id = await _get_tenant_id(db_session)
+    user = await insert_user(db_session, email="abort-quota@test.edu", role="STUDENT")
+    user_id = user.id
+    await _insert_model(
+        db_session, tenant_id, role="PRIMARY", model_type="CHAT",
+        base_url="https://api.example.com/v1", model_name="abort-quota",
+    )
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(
+                '{"choices":[{"delta":{"content":"已下发内容"}}]}',
+                '{"choices":[{"delta":{"content":"未下发内容"}}]}',
+                "[DONE]",
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    _install_offline_outbound(monkeypatch, handler)
+    gen = LLMGateway(
+        db_session, tenant_id, user_id=str(user_id)
+    ).chat_completion_stream(messages=[{"role": "user", "content": "请回答"}])
+    assert (await gen.__anext__()).delta == "已下发内容"
+    await gen.aclose()  # 客户端断开
+
+    # 模拟 chat 服务断连路径上的 rollback：流水不得随之消失
+    await db_session.rollback()
+
+    async with SessionLocal() as fresh_session:
+        logs = (await fresh_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].status == "FAILED" and logs[0].error_code == "CLIENT_ABORTED"
+    assert logs[0].prompt_tokens > 0 and logs[0].completion_tokens > 0
+
+    quota = QuotaService(db_session, get_redis(), tenant_id)
+    assert await quota._used_today(user_id) == 1
+
+
+async def test_upstream_5xx_log_is_independent_but_not_counted(db_session, monkeypatch):
+    """P1-02：真正上游 5xx（未产出正文）独立落库，但保持免扣（不计入当日用量）。"""
+    tenant_id = await _get_tenant_id(db_session)
+    user = await insert_user(db_session, email="failfree@test.edu", role="STUDENT")
+    user_id = user.id
+    for role in ("PRIMARY", "BACKUP"):
+        await _insert_model(
+            db_session, tenant_id, role=role, model_type="CHAT",
+            base_url=f"https://{role.lower()}.example/v1", model_name=f"failfree-{role}",
+        )
+
+    def handler(request):
+        return httpx.Response(503, json={"error": "upstream down"})
+
+    _install_offline_outbound(monkeypatch, handler)
+    with pytest.raises(AiProviderUnavailableError):
+        async for _ in LLMGateway(
+            db_session, tenant_id, user_id=str(user_id)
+        ).chat_completion_stream(messages=[{"role": "user", "content": "你好"}]):
+            pass
+
+    await db_session.rollback()
+    async with SessionLocal() as fresh_session:
+        logs = (await fresh_session.execute(select(AiUsageLog))).scalars().all()
+    assert len(logs) == 2
+    assert all(log.status == "FAILED" for log in logs)
+    assert {log.error_code for log in logs} == {"SERVER_ERROR_5XX"}
+
+    quota = QuotaService(db_session, get_redis(), tenant_id)
+    assert await quota._used_today(user_id) == 0
+
+
+async def test_tokens_from_zero_or_negative_usage_falls_back_to_tiktoken(db_session):
+    """P1-02：上游返回 0/负 token 视为缺失，回退本地估算，不再以零 token 绕过计费。"""
+    gateway = LLMGateway(db_session, "00000000-0000-0000-0000-000000000000")
+    messages = [{"role": "user", "content": "你好世界"}]
+
+    zero_prompt, zero_completion = gateway._tokens_from(
+        {"prompt_tokens": 0, "completion_tokens": 0}, messages, "回答内容"
+    )
+    assert zero_prompt > 0 and zero_completion > 0
+
+    neg_prompt, neg_completion = gateway._tokens_from(
+        {"prompt_tokens": -5, "completion_tokens": -1}, messages, "回答内容"
+    )
+    assert neg_prompt > 0 and neg_completion > 0
+
+    used_prompt, used_completion = gateway._tokens_from(
+        {"prompt_tokens": 7, "completion_tokens": 3}, messages, "回答内容"
+    )
+    assert (used_prompt, used_completion) == (7, 3)

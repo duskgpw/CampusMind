@@ -996,12 +996,12 @@ export default function AdminKnowledgePage() {
               <div className="space-y-2">
                 <p className="text-sm font-medium">
                   切片预览
-                  {docDetail.chunks?.length
-                    ? `(共 ${docDetail.chunk_count} 个,预览前 ${docDetail.chunks.length} 个)`
+                  {docDetail.chunk_previews?.length
+                    ? `(共 ${docDetail.chunk_count} 个,预览前 ${docDetail.chunk_previews.length} 个)`
                     : ''}
                 </p>
-                {docDetail.chunks?.length ? (
-                  docDetail.chunks.map((ch) => (
+                {docDetail.chunk_previews?.length ? (
+                  docDetail.chunk_previews.map((ch) => (
                     <div key={ch.id} className="rounded-md border bg-muted/30 p-2.5 text-xs">
                       <div className="mb-1 flex items-center gap-2 text-muted-foreground">
                         <Badge variant="outline" className="h-4 px-1.5 text-[10px]">

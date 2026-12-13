@@ -22,6 +22,7 @@ from app.core.security import hash_password, next_monotonic_ns, verify_password
 from app.models import User
 from app.modules.audit.service import AuditService
 from app.modules.auth.service import validate_password_strength
+from app.modules.personal.profile_service import ensure_profile
 from app.modules.quotas.service import QuotaService
 from app.modules.users.schemas import MeResponse, QuotaSummaryOut
 
@@ -161,6 +162,8 @@ async def create_user_by_admin(
     except IntegrityError as exc:
         # uq_users_tenant_email 并发兜底
         raise BadRequestError("该邮箱已被注册") from exc
+    # 管理端建号同样建档（P1-07），与审计并入同一事务提交
+    await ensure_profile(session, user, commit=False)
     await AuditService(session).log(
         actor_id=str(actor.id),
         action="USER_CREATE",

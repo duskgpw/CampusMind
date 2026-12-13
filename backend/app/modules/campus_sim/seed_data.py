@@ -287,7 +287,7 @@ _SUBMISSIONS: tuple[tuple[str, str, str, datetime | None], ...] = (
 _SCHEDULES: tuple[dict, ...] = (
     {
         "staff_no": "SIM-S001",
-        "schedule_type": "study_plan",
+        "schedule_type": "STUDY",
         "title": "复习：数据结构期末",
         "location": "图书馆三楼",
         "start_at": datetime(2026, 12, 13, 19, 0, tzinfo=UTC),
@@ -296,7 +296,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-S001",
-        "schedule_type": "exam_review",
+        "schedule_type": "STUDY",
         "title": "复习：机器学习实验报告",
         "location": "凌云楼B101",
         "start_at": datetime(2026, 12, 15, 14, 0, tzinfo=UTC),
@@ -305,7 +305,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-S002",
-        "schedule_type": "study_plan",
+        "schedule_type": "STUDY",
         "title": "复习：操作系统进程调度",
         "location": "图书馆二楼",
         "start_at": datetime(2026, 12, 14, 19, 0, tzinfo=UTC),
@@ -314,7 +314,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-S003",
-        "schedule_type": "study_plan",
+        "schedule_type": "STUDY",
         "title": "补交：数据结构课程设计",
         "location": "博远楼A201",
         "start_at": datetime(2026, 12, 16, 9, 0, tzinfo=UTC),
@@ -323,7 +323,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-S004",
-        "schedule_type": "study_plan",
+        "schedule_type": "STUDY",
         "title": "复习：深度学习反向传播",
         "location": "图书馆三楼",
         "start_at": datetime(2026, 12, 17, 19, 0, tzinfo=UTC),
@@ -332,7 +332,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-S005",
-        "schedule_type": "study_plan",
+        "schedule_type": "STUDY",
         "title": "补交：机器学习实验报告",
         "location": "凌云楼B101",
         "start_at": datetime(2026, 12, 18, 14, 0, tzinfo=UTC),
@@ -341,7 +341,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-T001",
-        "schedule_type": "teaching",
+        "schedule_type": "TEACHING",
         "title": "备课：数据结构与操作系统",
         "location": "博远楼A301",
         "start_at": datetime(2026, 12, 13, 9, 0, tzinfo=UTC),
@@ -350,7 +350,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-T002",
-        "schedule_type": "teaching",
+        "schedule_type": "TEACHING",
         "title": "备课：机器学习与深度学习",
         "location": "博远楼A302",
         "start_at": datetime(2026, 12, 14, 14, 0, tzinfo=UTC),
@@ -359,7 +359,7 @@ _SCHEDULES: tuple[dict, ...] = (
     },
     {
         "staff_no": "SIM-T003",
-        "schedule_type": "teaching",
+        "schedule_type": "TEACHING",
         "title": "备课：大学英语与体育",
         "location": "外语楼C305",
         "start_at": datetime(2026, 12, 15, 9, 0, tzinfo=UTC),
@@ -642,8 +642,9 @@ async def _seed_profiles(
         user = users[spec["staff_no"]]
         class_obj = classes[spec["class_code"]]
         existing = await _get_profile(session, user.id)
-        if existing is not None and not existing.is_mock_data:
-            continue  # 真实档案不覆盖
+        # 已有真实学号的档案不覆盖；注册默认档案（P1-07 建档）允许补全为演示档案
+        if existing is not None and not existing.is_mock_data and existing.student_or_staff_no:
+            continue
         await _upsert(
             session,
             PersonalProfile,
@@ -671,7 +672,7 @@ async def _seed_profiles(
     for spec in _TEACHERS:
         user = users[spec["staff_no"]]
         existing = await _get_profile(session, user.id)
-        if existing is not None and not existing.is_mock_data:
+        if existing is not None and not existing.is_mock_data and existing.student_or_staff_no:
             continue
         taught = [c.course_name for c in courses.values() if c.teacher_id == user.id]
         await _upsert(

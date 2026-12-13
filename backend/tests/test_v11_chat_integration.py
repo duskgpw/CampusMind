@@ -97,6 +97,16 @@ async def test_configurable_multi_round_tool_loop_and_context_injection(
         await db_session.execute(select(User).where(User.email == "multi-teacher@test.edu"))
     ).scalar_one()
     user.role = "TEACHER"
+    # P1-07（Batch1B）注册自动建 STUDENT 档案；写工具角色口径以 profile_type 优先，
+    # 故真实教师场景需同步档案类型，否则 publish_class_notice 会被判 TOOL_PERMISSION_DENIED
+    from app.modules.personal.models import PersonalProfile
+
+    profile = (
+        await db_session.execute(
+            select(PersonalProfile).where(PersonalProfile.user_id == user.id)
+        )
+    ).scalar_one()
+    profile.profile_type = "TEACHER"
     await db_session.commit()
     await db_session.refresh(user)
     conv = Conversation(tenant_id=user.tenant_id, user_id=user.id, title="多轮工具")

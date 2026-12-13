@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { ApiError, getErrorMessage } from '@/api/client';
@@ -125,6 +125,15 @@ export default function PersonalKnowledgePage() {
   const listQuery = useQuery({
     queryKey: ['personal', 'documents'],
     queryFn: () => listDocuments({ page: 1, page_size: MAX_DOC_COUNT }),
+    // 存在排队/解析中的文档时短轮询，处理完成后自动停止
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasProcessing = items.some((d) => {
+        const status = d.processing_status.toLowerCase();
+        return status === 'pending' || status === 'processing';
+      });
+      return hasProcessing ? 3000 : false;
+    },
   });
 
   const [page, setPage] = useState(1);
@@ -132,6 +141,7 @@ export default function PersonalKnowledgePage() {
   const [title, setTitle] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentOut | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const detailQuery = useQuery({
     queryKey: ['personal', 'document', detailId],
@@ -145,6 +155,7 @@ export default function PersonalKnowledgePage() {
       toast({ title: '上传成功', description: `${doc.document_name} 已进入解析队列` });
       setFile(null);
       setTitle('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       setPage(1);
       void queryClient.invalidateQueries({ queryKey: ['personal', 'documents'] });
     },
@@ -227,7 +238,7 @@ export default function PersonalKnowledgePage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="kb-file">选择文件 *</Label>
-                  <Input id="kb-file" type="file" accept={ALLOWED_EXTS} onChange={handleFileChange} />
+                  <Input id="kb-file" type="file" accept={ALLOWED_EXTS} onChange={handleFileChange} ref={fileInputRef} />
                   {file && (
                     <p className="text-xs text-muted-foreground">
                       {file.name} · {formatFileSize(file.size)}

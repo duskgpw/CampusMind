@@ -1204,7 +1204,7 @@ async def create_study_plan_in_tx(
             PersonalSchedule(
                 tenant_id=tenant_id,
                 user_id=user_id,
-                schedule_type="STUDY_PLAN",
+                schedule_type="STUDY",
                 title=_clip(item.get("description") or title, MAX_TITLE_CHARS),
                 location=None,
                 start_at=start_at,

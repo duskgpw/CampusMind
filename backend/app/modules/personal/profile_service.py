@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AppError, ForbiddenError, NotFoundError
@@ -24,6 +25,68 @@ from app.modules.personal.models import PersonalProfile
 from app.modules.personal.schemas import ProfileOut, ProfileSelfUpdate
 
 logger = logging.getLogger("app.personal.profile")
+
+_PROFILE_TYPE_BY_ROLE = {"STUDENT": "STUDENT", "TEACHER": "TEACHER", "ADMIN": "ADMIN"}
+
+
+def build_profile_for_user(user: User) -> PersonalProfile:
+    """按账号信息构造初始档案；注册与管理端建号共用同一映射。"""
+    return PersonalProfile(
+        id=uuid.uuid4(),
+        tenant_id=user.tenant_id,
+        user_id=user.id,
+        profile_type=_PROFILE_TYPE_BY_ROLE.get(user.role, "STUDENT"),
+        full_name=user.display_name,
+        student_or_staff_no=user.campus_id_no,
+        college=user.department,
+        teaching_courses=[],
+        has_disciplinary_penalty=False,
+        is_mock_data=False,
+    )
+
+
+async def ensure_profile(
+    session: AsyncSession, user: User, *, commit: bool = True
+) -> PersonalProfile:
+    """幂等确保账号具有个人档案（注册/建号/GET 懒初始化共用）。
+
+    INSERT ... ON CONFLICT DO NOTHING 依赖 uq_personal_profiles_user，并发请求
+    同时首建时仅一方落库，另一方读取既有档案。commit=False 供调用方并入自身事务。
+    """
+    user_id, tenant_id = user.id, user.tenant_id
+    profile = (
+        await session.execute(
+            select(PersonalProfile).where(
+                PersonalProfile.user_id == user_id,
+                PersonalProfile.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if profile is not None:
+        return profile
+
+    candidate = build_profile_for_user(user)
+    values = {
+        column.key: getattr(candidate, column.key)
+        for column in PersonalProfile.__table__.columns
+        if column.key != "created_at" and column.key != "updated_at"
+    }
+    await session.execute(
+        pg_insert(PersonalProfile)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=["user_id"])
+    )
+    if commit:
+        await session.commit()
+    return (
+        await session.execute(
+            select(PersonalProfile).where(
+                PersonalProfile.user_id == user_id,
+                PersonalProfile.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one()
+
 
 # G-10：这些字段只能经 PATCH /api/v1/admin/personal-profiles/{user_id} 修改
 CRITICAL_PROFILE_FIELDS = frozenset(
@@ -127,7 +190,8 @@ class ProfileService:
         )
 
     async def get_profile(self) -> ProfileOut:
-        return self._to_out(await self._load_profile())
+        """GET 幂等懒初始化：账号缺档案时按账号信息补建，不再因缺失返回 404。"""
+        return self._to_out(await ensure_profile(self.session, self.user))
 
     async def update_self_profile(self, payload: dict[str, Any]) -> ProfileOut:
         """本人档案 PATCH：B-06 判定顺序为关键字段 403 → 白名单外字段 422 → 写白名单字段。"""
@@ -153,7 +217,7 @@ class ProfileService:
         except ValidationError as exc:
             raise AppError("参数校验失败", code="VALIDATION_ERROR", http_status=422) from exc
 
-        profile = await self._load_profile()
+        profile = await ensure_profile(self.session, self.user)
         # model_fields_set 区分「显式置 null 清空」与「未提交该字段」
         fields_set = validated.model_fields_set
         if "phone_mock" in fields_set:

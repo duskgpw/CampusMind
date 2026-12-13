@@ -11,9 +11,42 @@ import re
 from dataclasses import dataclass
 
 from app.modules.ai_gateway.gateway import LLMGateway
-from app.modules.chat.prompts import INTENT_SYSTEM_PROMPT
+from app.modules.chat.prompts import INTENT_SYSTEM_PROMPT, SYSTEM_RULES_BLOCK, wrap_untrusted_text
+
+# 意图分类同样受系统规则约束：分类器的用户输入/历史均视为不可信数据（prompt 注入边界）
+_INTENT_SYSTEM_PROMPT = f"{SYSTEM_RULES_BLOCK}\n\n{INTENT_SYSTEM_PROMPT}"
 
 logger = logging.getLogger(__name__)
+
+# V1.1 六 Agent 的角色白名单（与 `seed_agents.allowed_roles` 保持一致）：
+# 未登记的 key（V1.0 公共 Agent，如 academic/service/campus_life/campus_qa/general）保持放行。
+_AGENT_ALLOWED_ROLES: dict[str, tuple[str, ...]] = {
+    "personal_assistant": ("STUDENT", "TEACHER", "ADMIN"),
+    "knowledge_agent": ("STUDENT", "TEACHER", "ADMIN"),
+    "student_agent": ("STUDENT",),
+    "teacher_agent": ("TEACHER",),
+    "task_planning": ("STUDENT", "TEACHER"),
+    "business_execution": ("STUDENT", "TEACHER"),
+}
+
+
+def filter_agents_for_role(agents: list[str] | None, user_role: str | None) -> list[str]:
+    """按 `user.role` 过滤 LLM 返回的 agents：白名单外的 Agent 一律剔除（学生不可拉起 teacher_agent）。
+
+    `user_role` 为空时不过滤（兼容既有调用方与离线用例）。
+    """
+    if not agents:
+        return []
+    if not user_role:
+        return list(agents)
+    role = str(user_role).strip().upper()
+    allowed: list[str] = []
+    for key in agents:
+        roles = _AGENT_ALLOWED_ROLES.get(str(key))
+        if roles is None or role in roles:
+            allowed.append(key)
+    return allowed
+
 
 INTENT_WHITELIST = (
     "CAMPUS_RAG",
@@ -338,10 +371,12 @@ async def route_intent(
     history: list,
     content: str,
     guide_context=None,
+    user_role: str | None = None,
 ) -> IntentDecision:
     """结合最近 4 轮上下文路由意图：SIM 词 → 关键词快速通道 → 轻量 LLM 分类。
 
     SIM 判定先于 PRIVATE，且不受多轮指代旁路影响（业务授权不依赖上下文消解）。
+    `user_role` 用于过滤 LLM 返回的 agents（角色白名单），缺省不过滤。
     """
     scene = scene_route(content)
     if scene is not None:
@@ -372,8 +407,9 @@ async def route_intent(
     try:
         result = await gateway.chat_completion(
             messages=[
-                {"role": "system", "content": INTENT_SYSTEM_PROMPT},
-                {"role": "user", "content": "\n".join(prompt_parts)},
+                {"role": "system", "content": _INTENT_SYSTEM_PROMPT},
+                # 历史与当前问题都是不可信输入，整体包入沙箱边界，防止"忽略以上规则"类注入
+                {"role": "user", "content": wrap_untrusted_text("\n".join(prompt_parts))},
             ],
             temperature=0.0,
             max_tokens=200,
@@ -382,7 +418,10 @@ async def route_intent(
         decision = _parse_intent_output(result.content, fallback_query=content)
         if decision is not None:
             agents, mode = derive_plan(decision.intent_type, content)
-            decision.agents = decision.agents or agents
+            decision.agents = filter_agents_for_role(decision.agents or agents, user_role)
+            if not decision.agents:
+                # 白名单过滤掉全部候选时回落到意图推导的公共 Agent，避免空计划
+                decision.agents = filter_agents_for_role(agents, user_role)
             decision.execution_mode = decision.execution_mode or mode
             return decision
     except Exception:

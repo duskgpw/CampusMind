@@ -61,7 +61,7 @@ export interface KnowledgeChunkPreview {
 }
 
 export interface KnowledgeDocumentDetail extends KnowledgeDocument {
-  chunks?: KnowledgeChunkPreview[];
+  chunk_previews?: KnowledgeChunkPreview[];
 }
 
 export interface KnowledgeDocumentMetaPayload {

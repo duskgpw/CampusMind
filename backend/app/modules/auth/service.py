@@ -24,6 +24,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models import User
+from app.modules.personal.profile_service import ensure_profile
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,8 @@ async def register_user(
     except IntegrityError as exc:
         # 并发注册防重：唯一索引 uq_users_tenant_email 兜底（design.md §2.3 #8）
         raise BadRequestError("该邮箱已被注册") from exc
+    # 注册即建档（P1-07）：同一事务写入个人档案，避免真实注册用户 GET /personal/profile 恒 404
+    await ensure_profile(session, user, commit=False)
     await session.commit()
     return user
 

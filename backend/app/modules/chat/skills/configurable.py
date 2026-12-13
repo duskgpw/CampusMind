@@ -132,7 +132,8 @@ def _tool_messages(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "role": "tool",
                 "tool_call_id": str(entry.get("tool_call_id") or "tool"),
                 "name": str(entry.get("tool_name") or "tool"),
-                "content": content,
+                # tool 返回值属于外部不可信数据：统一转义并包入不可信边界，禁止闭合标签或指令穿透
+                "content": wrap_untrusted_text(content),
             }
         )
     return messages
@@ -252,10 +253,13 @@ class ConfigurableToolSkill(BaseAgentSkill):
                 round_tools = tools if tools else None
                 write_first_round = self.skill_id == "business_execution" and round_index == 0
                 tool_choice = ("required" if write_first_round else "auto") if round_tools else None
+            # 计费口径：整条请求只扣 1 次。首个请求（通常即最终答复轮）记 CHAT，
+            # 工具循环的后续轮次一律 CHAT_SUBAGENT，避免多轮工具调用重复扣次。
+            round_usage_type = "CHAT" if round_index == 0 else "CHAT_SUBAGENT"
             async for chunk in ctx.gateway.chat_completion_stream(
                 messages=messages,
                 model_type=self.model_type,
-                usage_type="CHAT",
+                usage_type=round_usage_type,
                 tools=round_tools,
                 tool_choice=tool_choice,
             ):

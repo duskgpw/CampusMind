@@ -18,10 +18,10 @@ import logging
 import re
 import uuid
 from datetime import date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import AppError, BadRequestError, NotFoundError
@@ -37,9 +37,60 @@ from app.modules.personal.task_service import TZ_SHANGHAI, ensure_aware
 
 logger = logging.getLogger("app.personal.schedule")
 
+# 规范枚举（大写）；存量与前端历史值经 SCHEDULE_TYPE_ALIASES 归一后再校验。
 SCHEDULE_TYPES = frozenset({"STUDY", "TEACHING", "MEETING", "REMINDER", "OTHER"})
+SCHEDULE_TYPE_ALIASES: dict[str, str] = {
+    "STUDY": "STUDY",
+    "STUDY_PLAN": "STUDY",
+    "EXAM_REVIEW": "STUDY",
+    "REVIEW": "STUDY",
+    "TEACHING": "TEACHING",
+    "COURSE": "TEACHING",
+    "MEETING": "MEETING",
+    "REMINDER": "REMINDER",
+    "OTHER": "OTHER",
+}
 SCHEDULE_STATUSES = ("active", "completed", "cancelled")
 _ACTIVE = "active"
+
+
+def normalize_schedule_type(value: Any) -> Any:
+    """把历史/前端取值归一为规范大写枚举；未知值原样返回交给 Literal 报 422。"""
+    if not isinstance(value, str):
+        return value
+    key = value.strip().upper()
+    return SCHEDULE_TYPE_ALIASES.get(key, key)
+
+
+async def normalize_stored_schedule_types(
+    session: AsyncSession, *, tenant_id: uuid.UUID | None = None
+) -> int:
+    """幂等清洗存量 personal_schedules.schedule_type，返回被更新的行数。
+
+    Alembic 0006 使用等价 SQL；此处提供同一映射的 ORM 版本以便单测直接覆盖清洗逻辑。
+    """
+    grouped: dict[str, set[str]] = {canonical: {canonical.lower()} for canonical in SCHEDULE_TYPES}
+    for alias, canonical in SCHEDULE_TYPE_ALIASES.items():
+        grouped[canonical].add(alias.lower())
+
+    updated = 0
+    for canonical, aliases in grouped.items():
+        conditions = [
+            func.lower(PersonalSchedule.schedule_type).in_(sorted(aliases)),
+            PersonalSchedule.schedule_type != canonical,
+        ]
+        if tenant_id is not None:
+            conditions.append(PersonalSchedule.tenant_id == tenant_id)
+        result = await session.execute(
+            update(PersonalSchedule)
+            .where(*conditions)
+            .values(schedule_type=canonical)
+            .execution_options(synchronize_session=False)
+        )
+        updated += int(result.rowcount or 0)
+    if updated:
+        await session.commit()
+    return updated
 
 _SEMESTER_RE = re.compile(r"^(\d{4})-(\d{4})-([12])$")
 # 冲突检测单次覆盖的自然日上限（跨学期大区间无业务意义，同时防止循环膨胀）
@@ -69,6 +120,11 @@ class ScheduleIn(BaseModel):
     task_id: uuid.UUID | None = None
     allow_conflict: bool = False
 
+    @field_validator("schedule_type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: Any) -> Any:
+        return normalize_schedule_type(value)
+
 
 class ScheduleUpdate(BaseModel):
     schedule_type: Literal["STUDY", "TEACHING", "MEETING", "REMINDER", "OTHER"] | None = None
@@ -79,6 +135,11 @@ class ScheduleUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
     status: Literal["active", "completed", "cancelled"] | None = None
     allow_conflict: bool = False
+
+    @field_validator("schedule_type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: Any) -> Any:
+        return normalize_schedule_type(value)
 
 
 class ConflictOut(BaseModel):
@@ -105,6 +166,11 @@ class ScheduleOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     conflicts: list[ConflictOut] = []
+
+    @field_validator("schedule_type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: Any) -> Any:
+        return normalize_schedule_type(value)
 
 
 class CourseBlockOut(BaseModel):

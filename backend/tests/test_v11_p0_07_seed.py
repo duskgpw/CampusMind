@@ -241,7 +241,12 @@ async def test_seed_force_returns_to_baseline_and_keeps_real_rows(client, db_ses
 
     forced_counts = await seed_v11_demo(db_session, tenant_id=tenant_id, force=True)
     assert forced_counts == baseline_counts
-    assert await _snapshot(db_session, tenant_id) == baseline_snapshot
+    snapshot = await _snapshot(db_session, tenant_id)
+    assert {key: value for key, value in snapshot.items() if key != "profiles"} == {
+        key: value for key, value in baseline_snapshot.items() if key != "profiles"
+    }
+    # 注册即建档（P1-07）：真实用户的档案随注册创建，force 清理后仍保留
+    assert snapshot["profiles"] == baseline_snapshot["profiles"] + 1
 
     await db_session.rollback()
     assert (

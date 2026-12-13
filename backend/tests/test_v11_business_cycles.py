@@ -183,7 +183,7 @@ async def test_study_plan_cycle_completes_task_schedule_and_audit(client, db_ses
         ).scalars().all()
     )
     assert len(schedules) == 2
-    assert {row.schedule_type for row in schedules} == {"STUDY_PLAN"}
+    assert {row.schedule_type for row in schedules} == {"STUDY"}
     assert {row.status for row in schedules} == {"active"}
 
     records = await _records(db_session, draft["id"])

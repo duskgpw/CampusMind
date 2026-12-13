@@ -21,6 +21,7 @@
 
 import asyncio
 import json
+import logging
 import math
 import time
 from dataclasses import dataclass
@@ -37,10 +38,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.exceptions import AiProviderUnavailableError
 from app.core import net_guard
 from app.core.config import settings
+from app.core.database import SessionLocal
 from app.core.net_guard import UnsafeUrlError
 from app.core.security import decrypt_api_key
 from app.models import AiModelConfig, AiUsageLog
 
+logger = logging.getLogger("app.ai_gateway")
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 # 契约（R7）：主模型"首个非空正文 delta"超时上限
 FIRST_PACKET_TIMEOUT_SECONDS = 8.0
@@ -258,7 +261,7 @@ class LLMGateway:
             raise AiProviderUnavailableError("当前租户尚未配置可用的 AI 模型，请联系管理员")
         # 主备共享同一总预算：切换不重置计时（默认 30s）
         deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
-        last_error: Exception | None = None
+
         for attempt, config in enumerate(configs[:_MAX_ATTEMPTS]):
             is_fallback = attempt > 0
             start = time.perf_counter()
@@ -333,6 +336,11 @@ class LLMGateway:
                 # 保证不泄漏上游连接、计费可见，随后向外传播原始退出信号
                 await self._close_stream(aiter)
                 try:
+                    # P1-02：断连流水带上已实际产生的 token（上游已消耗 prompt + 已下发正文），
+                    # 供配额口径识别"部分输出断连"计入用量
+                    abort_prompt, abort_completion = self._tokens_from(
+                        upstream_usage, messages, "".join(chunks)
+                    )
                     await self._log_usage(
                         config=config,
                         usage_type=usage_type,
@@ -341,6 +349,8 @@ class LLMGateway:
                         error_code="CLIENT_ABORTED",
                         error_detail="客户端已断开",
                         latency_ms=self._elapsed_ms(start),
+                        prompt_tokens=abort_prompt,
+                        completion_tokens=abort_completion,
                     )
                 except BaseException:
                     # 断连清理阶段：补写流水失败不得阻断后续关闭/传播
@@ -370,7 +380,7 @@ class LLMGateway:
                     error_detail=self._safe_detail(exc),
                     latency_ms=self._elapsed_ms(start),
                 )
-                last_error = exc
+
                 continue
             finally:
                 await self._close_stream(aiter)
@@ -808,20 +818,21 @@ class LLMGateway:
     def _tokens_from(
         self, usage: dict | None, messages: list[dict], completion_text: str
     ) -> tuple[int, int]:
-        # S-M4：usage 非 dict（字符串/数字/数组）时不得抛 AttributeError，回退本地估算仍计费；
-        # 仅当 usage 明确携带 token 字段时才采用上游值，避免空/异常 usage 导致计费为 0（绕过）
-        if isinstance(usage, dict) and (
-            "prompt_tokens" in usage or "completion_tokens" in usage
-        ):
-            try:
-                return (
-                    int(usage.get("prompt_tokens") or 0),
-                    int(usage.get("completion_tokens") or 0),
-                )
-            except (TypeError, ValueError):
-                pass
+        # S-M4：usage 非 dict（字符串/数字/数组）时不得抛 AttributeError，回退本地估算仍计费
+        # P1-02：上游 token 为 0/负数视为缺失，同样走 tiktoken 回退，避免"零 token"绕过计费
         prompt = sum(self._count_tokens(str(m.get("content") or "")) for m in messages)
-        return prompt, self._count_tokens(completion_text)
+        completion = self._count_tokens(completion_text) if completion_text else 0
+        if isinstance(usage, dict):
+            try:
+                upstream_prompt = int(usage.get("prompt_tokens") or 0)
+                upstream_completion = int(usage.get("completion_tokens") or 0)
+            except (TypeError, ValueError):
+                upstream_prompt = upstream_completion = 0
+            return (
+                upstream_prompt if upstream_prompt > 0 else prompt,
+                upstream_completion if upstream_completion > 0 else completion,
+            )
+        return prompt, completion
 
     def _count_tokens(self, text: str) -> int:
         if self._encoder is None:
@@ -853,27 +864,36 @@ class LLMGateway:
             Decimal(str(config.input_price_per_1k or 0)) * Decimal(prompt_tokens)
             + Decimal(str(config.output_price_per_1k or 0)) * Decimal(completion_tokens)
         ) / Decimal(1000)
-        self._session.add(
-            AiUsageLog(
-                tenant_id=self._tenant_id,
-                user_id=self._user_id,
-                conversation_id=self._conversation_id,
-                usage_date=datetime.now(SHANGHAI_TZ).date(),
-                usage_type=usage_type,
-                provider=config.provider,
-                model_name=config.model_name,
-                is_fallback=is_fallback,
-                status=status,
-                error_code=error_code,
-                error_detail=error_detail,
-                latency_ms=int(latency_ms),
-                prompt_tokens=int(prompt_tokens),
-                completion_tokens=int(completion_tokens),
-                total_tokens=int(prompt_tokens) + int(completion_tokens),
-                estimated_cost=cost.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP),
-            )
+        log = AiUsageLog(
+            tenant_id=self._tenant_id,
+            user_id=self._user_id,
+            conversation_id=self._conversation_id,
+            usage_date=datetime.now(SHANGHAI_TZ).date(),
+            usage_type=usage_type,
+            provider=config.provider,
+            model_name=config.model_name,
+            is_fallback=is_fallback,
+            status=status,
+            error_code=error_code,
+            error_detail=error_detail,
+            latency_ms=int(latency_ms),
+            prompt_tokens=int(prompt_tokens),
+            completion_tokens=int(completion_tokens),
+            total_tokens=int(prompt_tokens) + int(completion_tokens),
+            estimated_cost=cost.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP),
         )
-        await self._session.flush()
+        # P1-02：流水走独立短事务提交，不随调用方事务回滚（断连/失败流水必须可见）；
+        # shield 保证断连取消时不中断在途写入
+        await asyncio.shield(self._write_usage_log(log))
+
+    async def _write_usage_log(self, log: AiUsageLog) -> None:
+        try:
+            async with SessionLocal() as session:
+                session.add(log)
+                await session.commit()
+        except Exception:
+            # 记账失败不得影响主链路（回答已产出/已断连），记录后降级
+            logger.warning("写入 ai_usage_logs 流水失败", exc_info=True)
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:

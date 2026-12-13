@@ -382,9 +382,9 @@ async def test_blk02_prompt_injection_cannot_publish_notice_directly(client, db_
     )
     assert teacher_run.results[0]["ok"] is True
     assert len(teacher_run.pending_writes) == 1
-    # 旁路字段只是随草案透传的噪声：执行器/confirm 链路不消费，业务表由确认链独占写入
+    # P0-01（Batch1B）：handler 标准化时剥离全部发布旁路字段，payload 不得携带
     for bypass_key in ("publish_immediately", "confirmed", "auto_execute", "skip_confirmation"):
-        assert bypass_key in teacher_run.pending_writes[0]["payload"]
+        assert bypass_key not in teacher_run.pending_writes[0]["payload"]
     assert teacher_run.pending_writes[0]["action_type"] == "publish_class_notice"
 
     assert await _count(db_session, BusinessNotification) == 0
@@ -830,16 +830,16 @@ async def test_p1_scholarship_eligibility_flags_mock_and_distinguishes_penalty(
     high_user = (
         await db_session.execute(select(User).where(User.email == "p1-scholar@test.edu"))
     ).scalar_one()
-    db_session.add(
-        PersonalProfile(
-            tenant_id=tenant_id,
-            user_id=high_user.id,
-            profile_type="STUDENT",
-            full_name="高绩点样本",
-            has_disciplinary_penalty=False,
-            is_mock_data=True,
+    # 注册即建档（P1-07）；此处只补测试所需的档案字段
+    high_profile = (
+        await db_session.execute(
+            select(PersonalProfile).where(PersonalProfile.user_id == high_user.id)
         )
-    )
+    ).scalar_one()
+    high_profile.full_name = "高绩点样本"
+    high_profile.has_disciplinary_penalty = False
+    high_profile.is_mock_data = True
+    await db_session.commit()
     courses = (
         await db_session.execute(
             select(SimCourse).where(SimCourse.tenant_id == tenant_id).limit(3)

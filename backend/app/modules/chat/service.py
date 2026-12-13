@@ -338,7 +338,11 @@ async def _run_chat_pipeline(
     guide_context = await _load_guide_context(session, tenant.id, payload.guide_context_id)
     history = await load_recent_messages(session, conversation.id)
     intent: IntentDecision = await route_intent(
-        gateway=gateway, history=history, content=payload.content, guide_context=guide_context
+        gateway=gateway,
+        history=history,
+        content=payload.content,
+        guide_context=guide_context,
+        user_role=getattr(user, "role", None),
     )
     state["intent_type"] = intent.intent_type
 

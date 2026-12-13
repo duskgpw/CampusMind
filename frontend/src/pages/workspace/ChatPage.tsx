@@ -150,6 +150,7 @@ export default function ChatPage() {
     stop,
     reset,
     clearPendingConfirmation,
+    clearTransient: resetTransient,
   } = useSSEChat();
   const sendingRef = useRef(false);
 
@@ -167,7 +168,7 @@ export default function ChatPage() {
   >([]);
 
   // C-CHAT-SSE@1 第 7 条:URL 上下文参数
-  const [guideContextId] = useState<string | null>(() =>
+  const [guideContextId, setGuideContextId] = useState<string | null>(() =>
     searchParams.get('guide_context_id'),
   );
   const autoSentRef = useRef(false);
@@ -199,19 +200,26 @@ export default function ChatPage() {
   );
 
   const clearTransient = useCallback(() => {
-    reset();
-    // 切换/新建会话时丢弃未操作的确认卡片，避免误确认其它会话的任务
-    clearPendingConfirmation();
+    // 切换/新建会话时清空流式工具状态、已执行摘要与指南上下文，避免串会话
+    resetTransient();
     setPendingUser(null);
     setLocalErrors([]);
+    setExecutedConfirmations([]);
+    setGuideContextId(null);
     setMobileListOpen(false);
-  }, [reset, clearPendingConfirmation]);
+  }, [resetTransient]);
 
   const handleCardConfirmed = (confirmation: SSEConfirmationRequired, result: TaskResultOut) => {
     const payload = result.result_payload ?? {};
     const summary: string[] = [];
     if (payload.order_no != null) summary.push(`订单号：${String(payload.order_no)}`);
-    if (payload.recipient_count != null) summary.push(`通知人数：${String(payload.recipient_count)}`);
+    const data = payload.data;
+    const nested =
+      data && typeof data === 'object'
+        ? (data as Record<string, unknown>).recipient_count
+        : undefined;
+    const recipientCount = nested ?? payload.recipient_count;
+    if (recipientCount != null) summary.push(`通知人数：${String(recipientCount)}`);
     setExecutedConfirmations((prev) => [
       ...prev,
       {

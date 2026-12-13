@@ -30,18 +30,16 @@ async def _student_with_profile(client, db_session, email: str) -> tuple[User, d
     await register_user(client, email)
     headers = await login_headers(client, email)
     user = (await db_session.execute(select(User).where(User.email == email))).scalar_one()
-    tenant = (
-        await db_session.execute(select(Tenant).where(Tenant.code == "ynufe"))
+    # 注册即建档（P1-07）；此处只补测试所需的档案字段
+    profile = (
+        await db_session.execute(
+            select(PersonalProfile).where(PersonalProfile.user_id == user.id)
+        )
     ).scalar_one()
-    profile = PersonalProfile(
-        tenant_id=tenant.id,
-        user_id=user.id,
-        profile_type="STUDENT",
-        full_name="测试学生",
-        student_or_staff_no="20230099",
-        college=None,
-    )
-    db_session.add(profile)
+    profile.profile_type = "STUDENT"
+    profile.full_name = "测试学生"
+    profile.student_or_staff_no = "20230099"
+    profile.college = None
     await db_session.commit()
     return user, headers
 

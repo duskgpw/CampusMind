@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from redis.asyncio import Redis
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.exceptions import QuotaExceededError
@@ -123,7 +123,16 @@ class QuotaService:
                 AiUsageLog.user_id == user_id,
                 AiUsageLog.usage_date == today,
                 AiUsageLog.usage_type == "CHAT",
-                AiUsageLog.status == "SUCCESS",
+                # P1-02：成功计 1 次；客户端断连（CLIENT_ABORTED）已产生实际输出时同样计 1 次，
+                # 防止"读半截就断"白嫖；上游 5xx/首包超时等未产出正文的 FAILED 仍免扣
+                or_(
+                    AiUsageLog.status == "SUCCESS",
+                    and_(
+                        AiUsageLog.status == "FAILED",
+                        AiUsageLog.error_code == "CLIENT_ABORTED",
+                        AiUsageLog.completion_tokens > 0,
+                    ),
+                ),
             )
         )
         return int(total.scalar_one())

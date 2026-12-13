@@ -80,6 +80,18 @@ export function useSSEChat() {
     setStreaming(null);
   }, []);
 
+  /**
+   * 切换/新建会话时清空全部流式过渡态(含工具调用与待确认卡片)；
+   * 与 reset() 区分：reset 仅收尾单轮,这里用于整体会话切换避免串态。
+   */
+  const clearTransient = useCallback(() => {
+    abortRef.current?.abort();
+    setPhase('idle');
+    setStreaming(null);
+    setToolCalls([]);
+    setPendingConfirmation(null);
+  }, []);
+
   /** 确认/取消完成后仅清确认态,保留 toolCalls 供结果追溯 */
   const clearPendingConfirmation = useCallback(() => {
     setPendingConfirmation(null);
@@ -189,5 +201,6 @@ export function useSSEChat() {
     stop,
     reset,
     clearPendingConfirmation,
+    clearTransient,
   };
 }

@@ -8,7 +8,9 @@
   以 ``ok=false`` 的 result + ``denied`` 条目返回（不抛裸异常，REQ-TR-02）。
 - **READ**：``asyncio.gather`` 并行，每个调用独立 ``SessionLocal()``；单调用异常降级为
   ``ok=false``，不影响其他调用（REQ-TR-03）。
-- **WRITE**：不执行、不落库，只把清洗后的参数打包成 ``pending_writes`` 供上层创建草案
+- **WRITE**：先调用 ``definition.handler_ref(ctx, args)`` 完成补全/权限预检/参数标准化
+  （handler 属只读草案入口，绝不写业务表），再用返回的标准化数据打包成 ``pending_writes``
+  供上层创建草案；handler 校验/越权失败时该调用 ``ok=false`` 且不生成草案
   （草案创建属 P0-07/上层，见 C-UOW@1 消费约定）。
 - **循环上限**：单轮最多 ``MAX_TOOL_CALLS=3`` 次；总预算 ``settings.V11_TASK_TIMEOUT_SECONDS``
   秒，超时保留已完成结果并置 ``truncated=True``（REQ-TR-04）。
@@ -56,6 +58,10 @@ IDENTITY_ARG_KEYS = frozenset(
 ERROR_PERMISSION_DENIED = "TOOL_PERMISSION_DENIED"
 ERROR_TIMEOUT = "TOOL_TIMEOUT"
 ERROR_TOOL = "TOOL_ERROR"
+ERROR_INVALID_ARGUMENT = "INVALID_ARGUMENT"
+
+# 写工具 handler 返回的错误码 → 运行时错误语义（越权统一收敛到 TOOL_PERMISSION_DENIED）
+_WRITE_HANDLER_ERRORS = {"FORBIDDEN": ERROR_PERMISSION_DENIED}
 
 # ---------------------------------------------------------------------------
 # 注册触发（C-TOOL-REGISTRY@1 消费侧）
@@ -328,7 +334,7 @@ class ToolRuntime:
         if read_timeout_hit:
             truncated = True
 
-        # WRITE：不执行、不落库，只产出 pending_writes 草案（受同一总预算约束）
+        # WRITE：先跑只读草案 handler 完成校验/补全/标准化，再产出 pending_writes（不落库）
         for index, definition, args, tool_call_id in write_jobs:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -343,12 +349,24 @@ class ToolRuntime:
                     "summary": ERROR_TIMEOUT,
                 }
                 continue
-            pending_writes.append(self._build_pending_write(definition, args))
+            draft, error = await self._prepare_write(definition, ctx, args)
+            if draft is None:
+                result_entries[index] = self._result(
+                    tool_call_id, definition.name, ok=False, result=None, error=error
+                )
+                ends[index] = {
+                    "phase": "end",
+                    "tool_name": definition.name,
+                    "ok": False,
+                    "summary": error,
+                }
+                continue
+            pending_writes.append(draft)
             result_entries[index] = self._result(
                 tool_call_id,
                 definition.name,
                 ok=True,
-                result={"action_type": definition.action_type, "pending": True},
+                result={"action_type": draft["action_type"], "pending": True},
                 error=None,
             )
             ends[index] = {
@@ -422,21 +440,51 @@ class ToolRuntime:
 
     # ---------- WRITE（草案，不落库） ----------
 
+    async def _prepare_write(
+        self, definition: ToolDefinition, ctx: Any, args: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """执行写工具草案 handler；返回 ``(pending_write, None)`` 或 ``(None, error)``。
+
+        handler 是只读草案入口（补全档案字段、校验班级归属/参数），失败时不生成草案。
+        """
+        try:
+            handler = _load_handler(definition.handler_ref)
+            async with SessionLocal() as session:
+                scoped = _ScopedCtx(ctx, session)
+                outcome = await _call_handler(handler, scoped, args, session)
+        except PermissionError:
+            return None, ERROR_PERMISSION_DENIED
+        except ValueError as exc:
+            logger.info("write tool %s rejected: %s", definition.name, exc)
+            return None, ERROR_INVALID_ARGUMENT
+        except Exception as exc:  # handler 内部异常不得生成草案
+            logger.warning("write tool %s failed: %s", definition.name, type(exc).__name__)
+            return None, ERROR_TOOL
+
+        if isinstance(outcome, Mapping) and outcome.get("error"):
+            code = str(outcome["error"])
+            return None, _WRITE_HANDLER_ERRORS.get(code, code)
+        if not isinstance(outcome, Mapping) or not isinstance(outcome.get("payload"), Mapping):
+            logger.warning("write tool %s returned invalid draft", definition.name)
+            return None, ERROR_TOOL
+        return self._build_pending_write(definition, outcome), None
+
     @staticmethod
     def _build_pending_write(
-        definition: ToolDefinition, args: dict[str, Any]
+        definition: ToolDefinition, draft: Mapping[str, Any]
     ) -> dict[str, Any]:
-        title = str(args.get("title") or "").strip() or definition.description[:60]
-        preview_parts = [
-            f"{key}={args[key]}"
-            for key in ("title", "notice_type", "category", "description")
-            if args.get(key)
-        ]
-        preview = "; ".join(preview_parts)[:200] or definition.description[:120]
+        payload = dict(draft.get("payload") or {})
+        # 身份由草案创建方按 ctx 注入（既有契约）：标准化载荷中的身份字段在此边界剥离，
+        # 避免重复身份或伪造值进入待确认卡片
+        payload.pop("tenant_id", None)
+        payload.pop("user_id", None)
+        action_type = str(draft.get("action_type") or definition.action_type or "")
+        title = str(draft.get("title") or "").strip() or definition.description[:60]
+        preview = str(draft.get("preview") or "").strip() or definition.description[:120]
         return {
             "tool_name": definition.name,
-            "action_type": definition.action_type,
-            "payload": dict(args),
+            "action_type": action_type,
+            "payload": payload,
             "title": title,
             "preview": preview,
         }
