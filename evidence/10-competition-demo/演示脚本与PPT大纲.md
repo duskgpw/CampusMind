@@ -61,6 +61,6 @@
 ## 五、素材与待补
 
 - 公网 URL 与 ICP：`https://<SITE_DOMAIN>`（待云主机就位）
-- 截图集：首页/对话引用/多 Agent/拒答净化/个人任务/日程编辑/切片预览/Agent 测试/审计（补充本轮 V2 场景）
+- 截图集：**已产出** `evidence/07-feature-screenshots/v2_demo/`（7 张，2026-12-14 实机）：拒答净化、多 Agent（service+campus_life）、日程编辑/保存、切片预览、Agent `/test` 真探测、审计页；首屏/引用卡片沿用既有 stage5/feature 截图
 - 视频：按 §一 分镜录制 5 分钟，1080p，含字幕
 - 讲稿：每镜 2–3 句旁白（突出「有据、可办、能落地」）
