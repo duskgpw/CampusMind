@@ -91,11 +91,13 @@ compose exec -T postgres pg_restore -U "$PG_USER" -d "$PG_DB" \
 
 if [ -n "$UPLOADS_FILE" ]; then
   echo "[restore] 4/4 恢复 uploads 卷（清空后解包覆盖）"
-  docker run --rm \
-    -v "${COMPOSE_PROJECT}_uploads:/data" \
-    -v "$(cd "$(dirname "$UPLOADS_FILE")" && pwd):/backup:ro" \
-    -e ARCHIVE="/backup/$(basename "$UPLOADS_FILE")" \
-    alpine:3.20 sh -c 'cd /data && find . -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar xzf "$ARCHIVE" -C /data'
+  # 用 api 容器内的 GNU tar 解包：无需拉取外部工具镜像，离线/受限网络环境同样可用
+  # （此前依赖 alpine:3.20，在 Docker Hub 不可达时恢复中断且 uploads 保持旧内容）
+  compose start api >/dev/null 2>&1 || true
+  if ! compose exec -T api sh -c 'rm -rf /storage/uploads/* /storage/uploads/.[!.]* 2>/dev/null; tar xzf - -C /storage/uploads' < "$UPLOADS_FILE"; then
+    echo "错误: uploads 卷恢复失败（检查 api 容器与归档完整性）" >&2
+    exit 1
+  fi
 else
   echo "[restore] 4/4 未提供 uploads 归档，跳过该步骤"
 fi
