@@ -39,3 +39,5 @@ campus-data/files/_archive/
 # 本地工具产物与临时审查材料
 .workbuddy-ai/
 output/
+# 备份产物（含真实业务数据，禁止入库）
+backups/

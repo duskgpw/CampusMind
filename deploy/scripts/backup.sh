@@ -66,10 +66,12 @@ fi
 mv -f "$DB_TMP" "$DB_FILE"
 
 echo "[backup] 2/3 uploads 卷 -> $UPLOADS_FILE"
-docker run --rm \
-  -v "$UPLOADS_VOLUME:/data:ro" \
-  -v "$BACKUP_DIR:/backup" \
-  alpine:3.20 tar czf "/backup/$(basename "$UPLOADS_TMP")" -C /data .
+# 在 api 容器内用 GNU tar 直读已挂载的 uploads 卷：无需拉取外部工具镜像，
+# 离线/受限网络环境同样可用（此前依赖 alpine 镜像在无外网时失败）
+if ! compose exec -T api tar czf - -C /storage/uploads . > "$UPLOADS_TMP"; then
+  echo "[backup] 错误：uploads 归档失败（检查 api 容器与 uploads 卷挂载）" >&2
+  exit 1
+fi
 mv -f "$UPLOADS_TMP" "$UPLOADS_FILE"
 
 echo "[backup] 3/3 清理 ${RETENTION_DAYS} 天前的备份"
